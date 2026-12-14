@@ -31,6 +31,7 @@ OFFLINE_SCRIPTS = {
     "capability": ROOT / "scripts/evaluate_capabilities.py",
 }
 FORBIDDEN = ("state.sqlite", "paper", "live", "order", "execution", "fallback")
+LEGACY_EXPORTER_NAMES = {"run_bybit_label_export.sh", "export_bybit_jepa.sh"}
 
 
 def sha256(path: Path) -> str:
@@ -43,6 +44,8 @@ def sha256(path: Path) -> str:
 
 def safe_input(path: Path, label: str) -> Path:
     path = path.resolve()
+    if path.name in LEGACY_EXPORTER_NAMES:
+        raise ValueError(f"{label} is a disabled legacy exporter and cannot be executed")
     if any(term in str(path).lower() for term in FORBIDDEN):
         raise ValueError(f"{label} contains forbidden live/paper/order path: {path}")
     if not path.is_file():
@@ -315,6 +318,8 @@ def run_pipeline(args: argparse.Namespace, runner: Callable[..., Any] = subproce
     state.update({"status": "running" if args.execute else "dry-run", "last_run": time.time(), "next_action": "waiting_for_next_watch_interval" if watching else "manual_restart", "errors": []})
     plan = []
     for stage in stages:
+        if any(Path(part).name in LEGACY_EXPORTER_NAMES for part in stage.command):
+            raise RuntimeError(f"stage {stage.name} references a disabled legacy exporter")
         fingerprint = stage_fingerprint(stage)
         if already_complete(stage, state["stages"].get(stage.name, {})):
             plan.append({"stage": stage.name, "status": "skipped_completed", "command": stage.command})

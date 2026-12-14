@@ -29,7 +29,7 @@ def test_bars_metadata_is_read_only_and_aggregate(tmp_path):
     con.execute("insert into bars values ('BTCUSDT','4m',100,1,2,0.5,1.5,10)")
     con.execute("insert into market_events values ('BTCUSDT','funding',100,'{}')")
     con.commit(); con.close()
-    result = bars_metadata(db)
+    result = bars_metadata(db, tmp_path)
     assert result["bars"][0]["count"] == 1
     assert result["market_events"][0]["kind"] == "funding"
     assert "payload" not in result["market_events"][0]

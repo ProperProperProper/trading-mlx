@@ -170,3 +170,31 @@ def test_auto_explicit_copied_inputs_execute_without_neural_or_bot_workspace(tmp
     assert [item["stage"] for item in result["stages"]] == ["labels", "prepare", "validate"]
     assert all(str(scripts["neural"]) not in command for command in calls)
     assert ["--latents", str(latents)] == calls[1][calls[1].index("--latents"):calls[1].index("--latents") + 2]
+
+
+def test_auto_mode_requires_copied_labels_and_refinements(tmp_path, monkeypatch):
+    bars, report, latents = fixture(tmp_path)
+    args = type("Args", (), {
+        "auto": True, "execute": False, "bars_snapshot": str(bars),
+        "report": str(report), "latents": str(latents),
+        "label_source": None, "refinements_source": None,
+    })()
+    monkeypatch.delenv("TRADING_MLX_LABELS", raising=False)
+    monkeypatch.delenv("TRADING_MLX_REFINEMENTS", raising=False)
+    try:
+        op.automatic_inputs(args)
+    except ValueError as exc:
+        assert "TRADING_MLX_LABELS" in str(exc)
+    else:
+        raise AssertionError("auto mode accepted missing copied labels/refinements")
+
+
+def test_legacy_exporter_paths_are_rejected(tmp_path):
+    legacy = tmp_path / "run_bybit_label_export.sh"
+    legacy.write_text("#!/usr/bin/env bash\n")
+    try:
+        op.safe_input(legacy, "configured script")
+    except ValueError as exc:
+        assert "disabled legacy exporter" in str(exc)
+    else:
+        raise AssertionError("legacy exporter path was accepted")
