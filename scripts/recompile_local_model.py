@@ -2,12 +2,25 @@
 """Safely plan or execute an offline MLX adapter fusion."""
 from __future__ import annotations
 import argparse, hashlib, importlib.metadata, json, os, shlex, shutil, subprocess, sys
-import re
+import re, tempfile
 from pathlib import Path
 from offline_env import offline_environment
+from mlx_tools import resolve_executable
 
 FORBIDDEN = ("runtime", "paper", "live", "order", "execution", "state.sqlite", "fallback")
-FUSER = os.environ.get("MLX_FUSE_BIN") or shutil.which("mlx_lm.fuse") or "mlx_lm.fuse"
+FUSER = os.environ.get("MLX_FUSE_BIN") or shutil.which("mlx_lm.fuse")
+
+def atomic_write_json(path: Path, payload):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as handle:
+            json.dump(payload, handle, indent=2, sort_keys=True); handle.write("\n"); handle.flush(); os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try: os.unlink(tmp)
+        except FileNotFoundError: pass
+        raise
 
 def reject_path(path: Path, output=False):
     if any(term in str(path).lower() for term in FORBIDDEN): raise ValueError(f"refusing runtime/paper/live/order path: {path}")
@@ -35,7 +48,8 @@ def build_commands(model: Path, adapter: Path, output: Path, *, dequantize=False
     if not adapter.is_dir(): raise ValueError(f"adapter path is not a directory: {adapter}")
     if not (adapter / "adapter_config.json").is_file(): raise ValueError(f"adapter_config.json missing: {adapter}")
     if not output.parent.is_dir(): raise ValueError(f"output parent directory does not exist: {output.parent}")
-    command = [FUSER, "--model", str(model), "--adapter-path", str(adapter), "--save-path", str(output)]
+    fuser = FUSER or resolve_executable("MLX_FUSE_BIN", "mlx_lm.fuse", label="MLX fuser")
+    command = [fuser, "--model", str(model), "--adapter-path", str(adapter), "--save-path", str(output)]
     if dequantize: command.append("--dequantize")
     commands = [command]
     if export_gguf is not None:
@@ -61,10 +75,27 @@ def main(argv=None):
     for source, label in ((args.dataset, "dataset"), (args.jepa, "jepa")):
         if source is not None and not source.exists():
             print(f"recompile_local_model: {label} path does not exist: {source}", file=sys.stderr); return 2
-    for executable in (FUSER,):
-        if executable and not os.access(executable, os.X_OK): print(f"recompile_local_model: missing executable: {executable}", file=sys.stderr); return 2
+    try:
+        resolved_fuser = resolve_executable("MLX_FUSE_BIN", "mlx_lm.fuse", label="MLX fuser")
+    except ValueError as error:
+        print(f"recompile_local_model: missing executable: {error}", file=sys.stderr); return 2
+    commands = [[resolved_fuser, *command[1:]] for command in commands]
     child_env = offline_environment()
-    for command in commands: subprocess.run(command, check=True, env=child_env)
+    staged = args.output.with_name(f".{args.output.name}.staging")
+    staged_commands = []
+    for command in commands:
+        cmd = [str(staged) if arg == str(args.output) else arg for arg in command]
+        if args.export_gguf is not None:
+            cmd = [str(args.export_gguf.with_name(f".{args.export_gguf.name}.staging")) if arg == str(args.export_gguf) else arg for arg in cmd]
+        staged_commands.append(cmd)
+    for command in staged_commands: subprocess.run(command, check=True, env=child_env)
+    if not staged.exists() or (staged.is_file() and staged.stat().st_size == 0):
+        raise RuntimeError("fuser did not create a non-empty fused model")
+    os.replace(staged, args.output)
+    if args.export_gguf is not None:
+        gguf_staged = args.export_gguf.with_name(f".{args.export_gguf.name}.staging")
+        if not gguf_staged.is_file() or gguf_staged.stat().st_size == 0: raise RuntimeError("fuser did not create a non-empty GGUF")
+        os.replace(gguf_staged, args.export_gguf)
     payload = {
         "schema": "trading-mlx.recompilation.v1", "mode": "execute",
         "base_model": {"path": str(args.model), "sha256": None if is_huggingface_reference(args.model) else digest(args.model)},
@@ -78,7 +109,7 @@ def main(argv=None):
     }
     if args.export_gguf is not None and args.export_gguf.exists(): payload["outputs"]["gguf"] = {"path": str(args.export_gguf), "sha256": digest(args.export_gguf)}
     manifest.parent.mkdir(parents=True, exist_ok=True)
-    manifest.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    atomic_write_json(manifest, payload)
     print(f"Wrote manifest: {manifest}")
     return 0
 

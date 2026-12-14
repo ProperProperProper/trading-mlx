@@ -17,6 +17,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from offline_env import offline_environment
+from mlx_tools import resolve_executable
 
 REQUIRED_LATENT_KEYS = {"schema_version", "split", "symbol", "venue", "timeframe", "decision_ts", "available_ts", "latent_vector", "capabilities", "provenance"}
 LATENT_SCHEMA = "neural-jepa-capability-v1"
@@ -118,7 +119,8 @@ def main(argv=None) -> int:
     p.add_argument("--learning-rate", type=float, default=1e-3)
     p.add_argument("--ema-decay", type=float, default=.996)
     p.add_argument("--symbol", default="BTCUSDT")
-    p.add_argument("--python", dest="python_executable", default=os.environ.get("MLX_PYTHON", "/Users/local.local/.local/share/uv/tools/mlx-lm/bin/python"))
+    p.add_argument("--python", dest="python_executable", default=None,
+                   help="MLX Python executable (defaults to MLX_PYTHON, then PATH)")
     p.add_argument("--start", type=parse_timeframe, default=1)
     p.add_argument("--end", type=parse_timeframe, default=35)
     args = p.parse_args(argv)
@@ -132,7 +134,12 @@ def main(argv=None) -> int:
         p.error("--steps must be positive")
     if args.window <= 0 or args.horizon <= 0 or args.batch_size <= 0 or args.learning_rate <= 0 or not 0 < args.ema_decay < 1:
         p.error("window, horizon, batch-size, learning-rate must be positive and ema-decay must be between 0 and 1")
-    interpreter = Path(args.python_executable)
+    try:
+        interpreter = Path(args.python_executable) if args.python_executable else Path(
+            resolve_executable("MLX_PYTHON", "python", label="MLX Python interpreter")
+        )
+    except ValueError as error:
+        p.error(str(error))
     if not interpreter.is_file():
         p.error(f"MLX Python interpreter not found: {interpreter}")
     try:

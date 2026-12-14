@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
+from mlx_tools import resolve_executable
 
 ROOT = Path(__file__).resolve().parents[1]
 OFFLINE_SCRIPTS = {
@@ -234,7 +235,10 @@ def build_stages(args: argparse.Namespace) -> list[Stage]:
     scripts = {name: safe_input(path, f"offline script {name}") for name, path in OFFLINE_SCRIPTS.items() if name != "neural" or (auto and not getattr(args, "latents", None))}
     stages = []
     if auto and not getattr(args, "latents", None):
-        mlx_python = Path(os.environ.get("MLX_PYTHON", "/Users/local.local/.local/share/uv/tools/mlx-lm/bin/python"))
+        try:
+            mlx_python = Path(resolve_executable("MLX_PYTHON", "python", label="MLX Python interpreter"))
+        except ValueError as error:
+            raise ValueError(str(error)) from error
         if not mlx_python.is_file() or any(term in str(mlx_python).lower() for term in FORBIDDEN):
             raise ValueError(f"MLX Python does not exist or is unsafe: {mlx_python}")
         stages.append(Stage("neural_jepa", [str(mlx_python), str(scripts["neural"]), "--bars-db", str(bars), "--output-dir", str(neural_output), "--window", "32", "--horizon", "3", "--steps", "1000", "--seed", "42"], [bars, scripts["neural"]], [latents, neural_output / "manifest.json"]))

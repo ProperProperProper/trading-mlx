@@ -232,9 +232,11 @@ def train(model, dataset, steps=100, batch_size=32, lr=1e-3, ema_decay=.996, see
     return model
 
 def save_checkpoint(model, path, dataset, config):
-    p=Path(path); p.parent.mkdir(parents=True,exist_ok=True); model.save_weights(str(p))
+    p=Path(path); p.parent.mkdir(parents=True,exist_ok=True); tmp=p.with_name(f".{p.name}.staging"); model.save_weights(str(tmp))
+    if not tmp.is_file() or tmp.stat().st_size == 0: raise RuntimeError("checkpoint writer produced no valid weights")
+    os.replace(tmp,p)
     meta={"config":config,"normalization":{"mean":dataset.mean.tolist(),"std":dataset.std.tolist()},"checkpoint_sha256":sha256(p)}
-    p.with_suffix(p.suffix+".json").write_text(json.dumps(meta,indent=2,sort_keys=True)+"\n")
+    mp=p.with_suffix(p.suffix+".json"); mt=mp.with_name(f".{mp.name}.staging"); mt.write_text(json.dumps(meta,indent=2,sort_keys=True)+"\n"); os.replace(mt,mp)
 
 def load_checkpoint(model, path): model.load_weights(str(path)); return model
 
@@ -247,17 +249,20 @@ def infer_capabilities(model, context):
             "capabilities": {key: value.tolist() for key, value in outputs["capabilities"].items()}}
 
 def export_latents(model, dataset, output, source_db, config):
-    out=Path(output); out.parent.mkdir(parents=True,exist_ok=True); source_hash=sha256(Path(source_db))
+    out=Path(output); out.parent.mkdir(parents=True,exist_ok=True); source_hash=sha256(Path(source_db)); staging=out.with_name(f".{out.name}.staging")
     assigned={i:"train" for i in dataset.split.train}; assigned.update({i:"valid" for i in dataset.split.valid}); assigned.update({i:"test" for i in dataset.split.test})
-    with out.open("w") as f:
+    with staging.open("w") as f:
         cx,fy,ts=dataset.arrays("all"); inferred=infer_capabilities(model, cx); vals=inferred["latent_vector"]; caps=inferred["capabilities"]
         for index,(t,v) in enumerate(zip(ts,vals)):
             split=assigned.get(dataset.window - 1 + index, "train")
             f.write(json.dumps({"schema_version":"neural-jepa-capability-v1","split":split,"symbol":config.get("symbol","BTCUSDT"),"venue":"BYBIT","timeframe":config.get("timeframe","4m"),"decision_ts":t,"available_ts":t,"latent_vector":v,"capabilities":{"uncertainty":caps["uncertainty"][index],"regime_logits":caps["regime"][index],"counterfactual":{"entry":caps["counterfactual"][index][0],"exit":caps["counterfactual"][index][1],"exposure_grid":caps["counterfactual"][index][2],"drawdown":caps["counterfactual"][index][3]}},"provenance":{"source_db_sha256":source_hash,"encoder":"NeuralJEPA","target_encoder":"EMA(ContextEncoder)","config":config}},sort_keys=True)+"\n")
+        f.flush(); os.fsync(f.fileno())
+    if not staging.stat().st_size: raise RuntimeError("latent exporter produced an empty artifact")
+    os.replace(staging,out)
 
 def build_manifest(source_db, output_dir, config, dataset):
     p=Path(output_dir); p.mkdir(parents=True,exist_ok=True); m={"schema_version":"neural-jepa-capability-v1","source_db":str(Path(source_db).resolve()),"source_sha256":sha256(Path(source_db)),"config":config,"architecture":{"context_encoder":True,"ema_target_encoder":True,"multi_horizon_predictor":dataset.horizon,"uncertainty_head":dataset.horizon,"regime_head":3,"counterfactual_heads":["entry","exit","exposure_grid","drawdown"]},"seed":config["seed"],"batch_size":config["batch_size"],"learning_rate":config["learning_rate"],"ema_decay":config["ema_decay"],"timeframe":config["timeframe"],"normalization":{"mean":dataset.mean.tolist(),"std":dataset.std.tolist()},"counts":{k:len(getattr(dataset.split,k)) for k in ("train","valid","test")},"purged_counts":dataset.purge}
-    (p/"manifest.json").write_text(json.dumps(m,indent=2,sort_keys=True)+"\n"); return m
+    manifest=p/"manifest.json"; staging=manifest.with_name(f".{manifest.name}.staging"); staging.write_text(json.dumps(m,indent=2,sort_keys=True)+"\n"); os.replace(staging,manifest); return m
 
 def main(argv=None):
     ap=argparse.ArgumentParser(); ap.add_argument("--bars-db",required=True); ap.add_argument("--output-dir",required=True); ap.add_argument("--symbol",default="BTCUSDT"); ap.add_argument("--timeframe",default="4m", type=parse_timeframe); ap.add_argument("--window",type=int,default=32); ap.add_argument("--horizon",type=int,default=3); ap.add_argument("--steps",type=int,default=100); ap.add_argument("--batch-size",type=int,default=32); ap.add_argument("--learning-rate",type=float,default=1e-3); ap.add_argument("--ema-decay",type=float,default=.996); ap.add_argument("--seed",type=int,default=42); args=ap.parse_args(argv); args.timeframe=f"{args.timeframe}m"
