@@ -54,6 +54,24 @@ def safe_output(path: Path) -> Path:
         raise ValueError(f"output contains forbidden live/paper/order path: {path}")
     return path
 
+def validate_bars_snapshot(path: Path) -> None:
+    """Fail closed before copying anything that is not a bars-only snapshot."""
+    uri = f"file:{path.resolve()}?mode=ro"
+    con = sqlite3.connect(uri, uri=True)
+    try:
+        if con.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise ValueError("bars database failed SQLite integrity check")
+        tables = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        allowed = {"bars", "market_events", "sqlite_sequence"}
+        if "bars" not in tables or not tables <= allowed:
+            raise ValueError(f"bars database has unexpected tables: {sorted(tables - allowed)}")
+        columns = {row[1] for row in con.execute("PRAGMA table_info(bars)")}
+        required = {"symbol", "tf", "ts", "o", "h", "l", "c", "v"}
+        if not required <= columns:
+            raise ValueError(f"bars table missing columns: {sorted(required - columns)}")
+    finally:
+        con.close()
+
 def automatic_inputs(args: argparse.Namespace) -> None:
     if not getattr(args, "auto", False):
         return
@@ -62,6 +80,9 @@ def automatic_inputs(args: argparse.Namespace) -> None:
     source = source.resolve()
     if source.name != "bars.sqlite3" or any(term in str(source).lower() for term in FORBIDDEN):
         raise ValueError(f"automatic mode requires a safe copied bars.sqlite3 source: {source}")
+    if not source.is_file():
+        raise ValueError(f"automatic mode source does not exist: {source}")
+    validate_bars_snapshot(source)
     snapshot = ROOT / "artifacts/auto-snapshot/bars.sqlite3"
     if not getattr(args, "execute", False):
         args.bars_snapshot = str(source)
