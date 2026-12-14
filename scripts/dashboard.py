@@ -23,7 +23,7 @@ def _file_status(path: Path) -> dict[str, Any]:
 
 
 def _orchestrator_state(root: Path, state_path: Path | None) -> tuple[dict[str, Any], Path | None]:
-    candidates = [state_path] if state_path else [root / "orchestrator-state.json", root / "state/orchestrator.json", root / ".orchestrator/state.json"]
+    candidates = [state_path] if state_path else [root / "orchestrator-state.json", root / "artifacts/orchestrator-state.json", root / "state/orchestrator.json", root / ".orchestrator/state.json"]
     for path in candidates:
         if path is not None and path.is_file():
             raw = _json(path) or {}
