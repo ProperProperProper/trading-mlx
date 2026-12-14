@@ -77,8 +77,8 @@ def automatic_inputs(args: argparse.Namespace) -> None:
         return
     data_root = Path(os.environ.get("BYBIT_BTC_GRID_DATA_DIR", Path.home() / "Library/Application Support/Bybit BTC Unified Grid Trader"))
     source = Path(os.environ.get("BYBIT_BARS_DB", data_root / "bars.sqlite3"))
-    label_source = os.environ.get("TRADING_MLX_LABELS")
-    refinements_source = os.environ.get("TRADING_MLX_REFINEMENTS")
+    label_source = getattr(args, "label_source", None) or os.environ.get("TRADING_MLX_LABELS")
+    refinements_source = getattr(args, "refinements_source", None) or os.environ.get("TRADING_MLX_REFINEMENTS")
     if not label_source or not refinements_source:
         raise ValueError("standalone automatic mode requires TRADING_MLX_LABELS and TRADING_MLX_REFINEMENTS copied offline inputs")
     args.label_source = label_source
@@ -187,7 +187,7 @@ def build_stages(args: argparse.Namespace) -> list[Stage]:
             raise ValueError(f"MLX Python does not exist or is unsafe: {mlx_python}")
         stages.append(Stage("neural_jepa", [str(mlx_python), str(scripts["neural"]), "--bars-db", str(bars), "--output-dir", str(neural_output), "--window", "32", "--horizon", "3", "--steps", "1000", "--seed", "42"], [bars, scripts["neural"]], [latents, neural_output / "manifest.json"]))
     stages.extend([
-        Stage("labels", [str(scripts["labels"]), "--source", str(args.label_source if auto else labels), "--output", str(labels), "--refinements-source", str(args.refinements_source if auto else Path(str(labels) + ".refinements.json"))], [Path(args.label_source) if auto else scripts["labels"], Path(args.refinements_source) if auto else scripts["labels"], scripts["labels"]], [labels, Path(str(labels) + ".refinements.json")]),
+        Stage("labels", [str(scripts["labels"]), "--source", str(args.label_source if auto else getattr(args, "label_source", labels)), "--output", str(labels), "--refinements-source", str(args.refinements_source if auto else getattr(args, "refinements_source", Path(str(labels) + ".refinements.json")))], [Path(args.label_source) if auto else Path(getattr(args, "label_source", scripts["labels"])), Path(args.refinements_source) if auto else Path(getattr(args, "refinements_source", scripts["labels"])), scripts["labels"]], [labels, Path(str(labels) + ".refinements.json")]),
         Stage("prepare", [str(scripts["prepare"]), "--bars-snapshot", str(bars), "--report", str(report), "--labels", str(labels), "--latents", str(latents), "--output-dir", str(output)], [bars, report, labels, latents, scripts["prepare"]], data),
         Stage("validate", [sys.executable, str(scripts["validate"]), "--data-dir", str(output), "--strict"], data + [scripts["validate"]], []),
     ])
@@ -319,6 +319,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--evaluation-dir", default=str(ROOT / "evaluation"))
     parser.add_argument("--labels", default=str(ROOT / "source-export/bybit_decisions.jsonl"))
     parser.add_argument("--label-source", default=None, help="copied offline labels input; no trading-bot workspace is accessed")
+    parser.add_argument("--refinements-source", default=None, help="copied offline refinement sidecar")
     parser.add_argument("--output-dir", default=str(ROOT / "data"))
     parser.add_argument("--state", default=str(ROOT / "artifacts/orchestrator-state.json"))
     parser.add_argument("--retries", type=int, default=2)
