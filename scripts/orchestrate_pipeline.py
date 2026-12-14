@@ -93,8 +93,13 @@ def output_hashes(paths: list[Path]) -> dict[str, str]:
     hashes = {}
     for path in paths:
         if path.is_file():
-            hashes[str(path)] = sha256(path)
+            if path.stat().st_size > 0:
+                hashes[str(path)] = sha256(path)
         elif path.is_dir():
+            if path.name.startswith("adapters-"):
+                required = (path / "adapter_config.json", path / "adapters.safetensors")
+                if not all(item.is_file() and item.stat().st_size > 0 for item in required):
+                    continue
             digest = hashlib.sha256()
             for child in sorted(p for p in path.rglob("*") if p.is_file()):
                 digest.update(str(child.relative_to(path)).encode())
@@ -252,7 +257,7 @@ def run_pipeline(args: argparse.Namespace, runner: Callable[..., Any] = subproce
                 state["current_stage"] = None
                 save_state(state_file, state)
                 break
-            except (OSError, subprocess.CalledProcessError) as exc:
+            except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
                 last_error = str(exc)
                 record["last_error"] = last_error
                 save_state(state_file, state)
