@@ -71,6 +71,23 @@ def action_of(row):
     except ValueError:
         return row.get("action")
 
+def target_size(row):
+    value = row.get("label", row)
+    if not isinstance(value, dict) or "size_pct" not in value:
+        return None, "missing"
+    size = value["size_pct"]
+    if isinstance(size, bool) or not isinstance(size, (int, float)) or not math.isfinite(size) or not 0 <= size <= 100:
+        return None, "invalid"
+    return float(size), None
+
+def outcome_value(row):
+    outcome = row.get("trade_outcome", row.get("outcome"))
+    if isinstance(outcome, dict):
+        outcome = outcome.get("net_pnl", outcome.get("net_return", outcome.get("return_pct", outcome.get("pnl"))))
+    if isinstance(outcome, bool) or not isinstance(outcome, (int, float)) or not math.isfinite(outcome):
+        return None
+    return float(outcome)
+
 def drawdown_attribution(values):
     """Report only explicit per-record entry/exit attribution.
 
@@ -103,20 +120,38 @@ def capability_metrics(values, labels, canonical, metadata):
     target = [action_of(lab) for _, lab, _, _ in valid]
     jepa_actions = [action_of(jepa) for _, _, jepa, _ in valid]
     sizes = [decision(out)["size_pct"] for out, _, _, _ in valid]
-    target_sizes = [lab.get("label", lab).get("size_pct", 0) if isinstance(lab.get("label", lab), dict) else 0 for _, lab, _, _ in valid]
+    target_sizes = []
+    missing_target_sizes = invalid_target_sizes = 0
+    for _, lab, _, _ in valid:
+        size, error = target_size(lab)
+        if error == "missing": missing_target_sizes += 1
+        elif error == "invalid": invalid_target_sizes += 1
+        else: target_sizes.append(size)
+    size_errors = [abs(decision(out)["size_pct"] - target_size(lab)[0]) for out, lab, _, _ in valid if target_size(lab)[1] is None]
     outcomes = []
+    missing_outcomes = invalid_outcomes = 0
     for _, lab, _, meta in valid:
-        outcome = meta.get("trade_outcome", meta.get("outcome", lab.get("trade_outcome", lab.get("outcome"))))
-        if isinstance(outcome, dict): outcome = outcome.get("net_pnl", outcome.get("net_return", outcome.get("return_pct", outcome.get("pnl"))))
-        if isinstance(outcome, (int, float)) and math.isfinite(outcome): outcomes.append(float(outcome))
+        outcome_source = meta if any(name in meta for name in ("trade_outcome", "outcome")) else lab
+        if not any(name in outcome_source for name in ("trade_outcome", "outcome")):
+            missing_outcomes += 1
+        else:
+            outcome = outcome_value(outcome_source)
+            if outcome is None: invalid_outcomes += 1
+            else: outcomes.append(outcome)
     return {
         "records": len(pairs), "scored_records": len(valid),
         "action_accuracy": sum(a == b for a, b in zip(actions, target)) / len(valid) if valid else 0.0,
         "canonical_jepa_coverage": sum(a in {"LONG", "SHORT", "HOLD"} for a in jepa_actions) / len(valid) if valid else 0.0,
         "canonical_jepa_agreement": (sum(a == b for a, b in zip(actions, jepa_actions) if b in {"LONG", "SHORT", "HOLD"}) / sum(b in {"LONG", "SHORT", "HOLD"} for b in jepa_actions) if any(b in {"LONG", "SHORT", "HOLD"} for b in jepa_actions) else None),
-        "mean_absolute_size_error": sum(abs(a-b) for a,b in zip(sizes, target_sizes)) / len(valid) if valid else 0.0,
+        "mean_absolute_size_error": sum(size_errors) / len(size_errors) if size_errors else 0.0,
+        "target_size_records": len(target_sizes),
+        "missing_target_size_records": missing_target_sizes,
+        "invalid_target_size_records": invalid_target_sizes,
         "profitable_outcome_records": sum(x > 0 for x in outcomes),
-        "profitable_outcome_coverage": sum(x > 0 for x in outcomes) / len(outcomes) if outcomes else 0.0,
+        "outcome_records": len(outcomes),
+        "missing_outcome_records": missing_outcomes,
+        "invalid_outcome_records": invalid_outcomes,
+        "profitable_outcome_coverage": sum(x > 0 for x in outcomes) / len(valid) if valid else 0.0,
         "shared_drawdown_attribution_reference": drawdown_attribution(metadata),
     }
 def evaluate(model_output, baseline_output, refined_output, canonical_jepa, strategy_labels, metadata, artifact_dir):

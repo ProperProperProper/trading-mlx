@@ -64,3 +64,39 @@ def test_capability_evaluation_rejects_invalid_decision(tmp_path):
     try: evaluate(*paths, tmp_path / "out")
     except ValueError as exc: assert "HOLD" in str(exc)
     else: raise AssertionError("invalid decision accepted")
+
+def test_capability_metrics_report_missing_and_invalid_target_sizes(tmp_path):
+    key = {"decision_ts": 1, "symbol": "BTCUSDT", "venue": "BYBIT", "timeframe": "4m"}
+    output = dict(key, action="LONG", size_pct=10, stop_loss_pct=1, take_profit_pct=2, rationale="offline")
+    labels = dict(key, label={"action": "LONG"})
+    canonical = dict(key, canonical_action="LONG")
+    metadata = dict(key, trade_outcome={"net_pnl": 1.0})
+    paths = []
+    for index, value in enumerate((output, output, output, canonical, labels, metadata)):
+        path = tmp_path / f"size{index}.jsonl"; path.write_text(json.dumps(value) + "\n"); paths.append(path)
+    evaluate(*paths, tmp_path / "out")
+    metrics = json.loads((tmp_path / "out" / "capability_metrics.json").read_text())["models"]["model"]
+    assert metrics["mean_absolute_size_error"] == 0.0
+    assert metrics["missing_target_size_records"] == 1
+    assert metrics["invalid_target_size_records"] == 0
+
+def test_capability_metrics_use_all_scored_records_for_outcome_coverage(tmp_path):
+    key = {"symbol": "BTCUSDT", "venue": "BYBIT", "timeframe": "4m"}
+    outputs = []
+    labels = []
+    canonical = []
+    metadata = []
+    for timestamp, outcome in ((1, {"net_pnl": 2.0}), (2, None)):
+        record_key = dict(key, decision_ts=timestamp)
+        outputs.append(dict(record_key, action="LONG", size_pct=10, stop_loss_pct=1, take_profit_pct=2, rationale="offline"))
+        labels.append(dict(record_key, label={"action": "LONG", "size_pct": 10}))
+        canonical.append(dict(record_key, canonical_action="LONG"))
+        metadata.append(dict(record_key, **({"trade_outcome": outcome} if outcome is not None else {})))
+    paths = []
+    for index, values in enumerate((outputs, outputs, outputs, canonical, labels, metadata)):
+        path = tmp_path / f"outcome{index}.jsonl"; path.write_text("\n".join(json.dumps(value) for value in values) + "\n"); paths.append(path)
+    evaluate(*paths, tmp_path / "out")
+    metrics = json.loads((tmp_path / "out" / "capability_metrics.json").read_text())["models"]["model"]
+    assert metrics["profitable_outcome_records"] == 1
+    assert metrics["profitable_outcome_coverage"] == 0.5
+    assert metrics["missing_outcome_records"] == 1
