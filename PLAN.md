@@ -500,6 +500,68 @@ has no access to exchange connectivity, live data, order state, paper state,
 account state, or credentials. It binds to localhost by default. Its API
 endpoints are `/api/status`, `/api/artifacts`, and `/api/bars`.
 
+## Phase 6.75: Autonomous Offline Orchestration
+
+Status: **implemented, resumable, and offline-only**.
+
+The native Python runner is `scripts/orchestrate_pipeline.py`. It supports a
+dry-run plan by default and continuous execution only with explicit
+`--execute --watch` authorization:
+
+```sh
+python3 scripts/orchestrate_pipeline.py \
+  --bars-snapshot /path/to/copied/bars.sqlite3 \
+  --report /path/to/staged-backtest.json \
+  --latents ./artifacts/neural-jepa/latents.jsonl \
+  --train --execute --watch --interval 300
+```
+
+It fingerprints inputs, locks the run, retries failures, atomically records
+stage state, and skips unchanged completed stages. The dashboard is only a
+five-second read-only view of that state; it does not start the runner.
+
+### Planned stage tree
+
+```text
+immutable bars.sqlite3 snapshot
+└─ source/safety validation
+   ├─ canonical BYBIT JEPA export
+   ├─ Neural JEPA training and latent export
+   ├─ custom refinement ingestion and risk-target preparation
+   ├─ per-decision BYBIT label export
+   ├─ JEPA/label join and strict dataset validation
+   ├─ LM training (explicit execution gate)
+   ├─ generated-output evaluation and baseline/refined/model replay
+   ├─ local adapter recompilation (explicit execution gate)
+   └─ read-only artifact/dashboard publication
+```
+
+### Required safety limits
+
+The orchestrator fails closed unless:
+
+- input is a copied, immutable `bars.sqlite3` snapshot opened read-only;
+- `state.sqlite3`, paper/live state, order/fill state, credentials, exchange
+  connectivity, and live data are absent from the run;
+- causal completed-candle, timestamp, split, refinement, and leakage gates
+  pass;
+- the final test split and all source/configuration hashes are frozen;
+- model training is explicitly authorized with `train_models.sh --execute`;
+- recompilation is explicitly authorized with
+  `recompile_local_model.py --execute`;
+- dashboard publication remains localhost-only and read-only.
+
+The orchestrator must not place orders, paper-trade, connect to an exchange,
+consume live data, modify account state, or deploy a model. It must not use a
+dashboard refresh or an external scheduler as implicit authorization.
+
+### Resume contract
+
+Resume state is stored at `artifacts/orchestrator-state.json` by default. A
+changed input fingerprint reruns dependent work; matching completed stages are
+skipped. Missing or partially written outputs fail closed, and the lock blocks
+concurrent execution.
+
 ## Phase 7: Reproducibility & Completion Review
 
 - Re-run the complete offline pipeline from frozen inputs.

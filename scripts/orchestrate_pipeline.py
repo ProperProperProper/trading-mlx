@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Resumable, offline-only trading-mlx pipeline orchestrator.
+
+Dry-run is the default. Execution is opt-in and may invoke only the existing
+offline repository scripts; this module never connects to an exchange or
+starts paper/live/order execution.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+ROOT = Path(__file__).resolve().parents[1]
+OFFLINE_SCRIPTS = {
+    "labels": ROOT / "scripts/run_bybit_label_export.sh",
+    "prepare": ROOT / "scripts/prepare_jepa_training_data.sh",
+    "validate": ROOT / "scripts/validate_dataset.py",
+    "train": ROOT / "scripts/train_models.sh",
+}
+FORBIDDEN = ("state.sqlite", "paper", "live", "order", "execution", "fallback")
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return f"sha256:{digest.hexdigest()}"
+
+
+def safe_input(path: Path, label: str) -> Path:
+    path = path.resolve()
+    if any(term in str(path).lower() for term in FORBIDDEN):
+        raise ValueError(f"{label} contains forbidden live/paper/order path: {path}")
+    if not path.is_file():
+        raise ValueError(f"{label} does not exist: {path}")
+    return path
+
+
+def safe_output(path: Path) -> Path:
+    path = path.resolve()
+    if any(term in str(path).lower() for term in FORBIDDEN):
+        raise ValueError(f"output contains forbidden live/paper/order path: {path}")
+    return path
+
+
+def output_hashes(paths: list[Path]) -> dict[str, str]:
+    return {str(path): sha256(path) for path in paths if path.is_file()}
+
+
+class FileLock:
+    def __init__(self, path: Path):
+        self.path = path
+        self.fd: int | None = None
+
+    def __enter__(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self.fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(self.fd, f"pid={os.getpid()}\n".encode())
+        except FileExistsError as exc:
+            raise RuntimeError(f"pipeline lock exists: {self.path}") from exc
+        return self
+
+    def __exit__(self, *_args):
+        if self.fd is not None:
+            os.close(self.fd)
+        self.path.unlink(missing_ok=True)
+
+
+@dataclass(frozen=True)
+class Stage:
+    name: str
+    command: list[str]
+    inputs: list[Path]
+    outputs: list[Path]
+
+
+def build_stages(args: argparse.Namespace) -> list[Stage]:
+    bars = safe_input(Path(args.bars_snapshot), "bars snapshot")
+    report = safe_input(Path(args.report), "staged report")
+    latents = safe_input(Path(args.latents), "neural latents")
+    output = safe_output(Path(args.output_dir).resolve())
+    labels = safe_output(Path(args.labels).resolve())
+    data = [output / name for name in ("train.jsonl", "valid.jsonl", "test.jsonl", "manifest.json")]
+    scripts = {name: safe_input(path, f"offline script {name}") for name, path in OFFLINE_SCRIPTS.items()}
+    stages = [
+        Stage("labels", [str(scripts["labels"]), str(bars), str(report), str(labels)], [bars, report, scripts["labels"]], [labels, Path(str(labels) + ".refinements.json")]),
+        Stage("prepare", [str(scripts["prepare"]), "--bars-snapshot", str(bars), "--report", str(report), "--labels", str(labels), "--latents", str(latents), "--output-dir", str(output)], [bars, report, labels, latents, scripts["prepare"]], data),
+        Stage("validate", [sys.executable, str(scripts["validate"]), "--data-dir", str(output), "--strict"], data + [scripts["validate"]], []),
+    ]
+    if args.train:
+        stages.append(Stage("train", [str(scripts["train"]), "--execute"], data + [scripts["train"]], [ROOT / "adapters-7b-trading", ROOT / "adapters-0.5b-trading"]))
+    return stages
+
+
+def state_path(path: Path) -> Path:
+    return path.resolve()
+
+
+def load_state(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {"schema": "trading-mlx.orchestrator.v1", "stages": {}}
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict) or value.get("schema") != "trading-mlx.orchestrator.v1":
+        raise ValueError("invalid orchestrator state")
+    return value
+
+
+def save_state(path: Path, state: dict[str, Any]) -> None:
+    temp = path.with_name(path.name + f".tmp.{os.getpid()}")
+    temp.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    temp.replace(path)
+
+
+def stage_fingerprint(stage: Stage) -> dict[str, Any]:
+    return {"command": stage.command, "inputs": {str(p): sha256(p) for p in stage.inputs if p.is_file()}}
+
+
+def already_complete(stage: Stage, record: dict[str, Any]) -> bool:
+    return record.get("status") == "completed" and record.get("fingerprint") == stage_fingerprint(stage) and all(p.exists() for p in stage.outputs if p.suffix)
+
+
+def run_pipeline(args: argparse.Namespace, runner: Callable[..., Any] = subprocess.run) -> dict[str, Any]:
+    stages = build_stages(args)
+    state_file = state_path(Path(args.state))
+    state = load_state(state_file)
+    state["config"] = {"bars_snapshot": str(Path(args.bars_snapshot).resolve()), "report": str(Path(args.report).resolve()), "latents": str(Path(args.latents).resolve()), "output_dir": str(Path(args.output_dir).resolve()), "train": bool(args.train)}
+    state["stages"] = state.get("stages", {})
+    watching = bool(getattr(args, "watch", False))
+    state.update({"status": "running" if args.execute else "dry-run", "last_run": time.time(), "next_action": "waiting_for_next_watch_interval" if watching else "manual_restart", "errors": []})
+    plan = []
+    for stage in stages:
+        fingerprint = stage_fingerprint(stage)
+        if already_complete(stage, state["stages"].get(stage.name, {})):
+            plan.append({"stage": stage.name, "status": "skipped_completed", "command": stage.command})
+            continue
+        plan.append({"stage": stage.name, "status": "planned", "command": stage.command})
+        if not args.execute:
+            continue
+        record = {"status": "running", "fingerprint": fingerprint, "attempts": 0, "command": stage.command}
+        state["stages"][stage.name] = record
+        save_state(state_file, state)
+        last_error = None
+        for attempt in range(1, args.retries + 2):
+            record["attempts"] = attempt
+            try:
+                runner(stage.command, cwd=ROOT, check=True)
+                record.update({"status": "completed", "outputs": output_hashes(stage.outputs), "completed_at": time.time()})
+                save_state(state_file, state)
+                break
+            except (OSError, subprocess.CalledProcessError) as exc:
+                last_error = str(exc)
+                record["last_error"] = last_error
+                save_state(state_file, state)
+                if attempt <= args.retries:
+                    time.sleep(args.retry_delay)
+        else:
+            record["status"] = "failed"
+            save_state(state_file, state)
+            raise RuntimeError(f"stage {stage.name} failed: {last_error}")
+    if args.execute:
+        state["status"] = "completed"
+        save_state(state_file, state)
+    return {"mode": "execute" if args.execute else "dry_run", "state": str(state_file), "stages": plan}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Offline trading-mlx pipeline orchestrator")
+    parser.add_argument("--bars-snapshot", required=True)
+    parser.add_argument("--report", required=True)
+    parser.add_argument("--latents", required=True)
+    parser.add_argument("--labels", default=str(ROOT / "source-export/bybit_decisions.jsonl"))
+    parser.add_argument("--output-dir", default=str(ROOT / "data"))
+    parser.add_argument("--state", default=str(ROOT / "artifacts/orchestrator-state.json"))
+    parser.add_argument("--retries", type=int, default=2)
+    parser.add_argument("--retry-delay", type=float, default=1.0)
+    parser.add_argument("--train", action="store_true", help="include opt-in offline MLX training stage")
+    parser.add_argument("--execute", action="store_true", help="execute existing offline stages; dry-run is default")
+    parser.add_argument("--watch", action="store_true", help="repeat execution after each interval; requires --execute")
+    parser.add_argument("--interval", type=float, default=300.0, help="seconds between watch cycles")
+    args = parser.parse_args(argv)
+    if args.retries < 0 or args.retry_delay < 0 or args.interval <= 0:
+        parser.error("retries/retry-delay must be non-negative and interval must be positive")
+    if args.watch and not args.execute:
+        parser.error("--watch requires --execute")
+    lock = FileLock(state_path(Path(args.state).with_suffix(Path(args.state).suffix + ".lock")))
+    while True:
+        with lock if args.execute else _NullContext():
+            print(json.dumps(run_pipeline(args), indent=2, sort_keys=True))
+        if not args.watch:
+            break
+        time.sleep(args.interval)
+    return 0
+
+
+class _NullContext:
+    def __enter__(self): return self
+    def __exit__(self, *_args): return False
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

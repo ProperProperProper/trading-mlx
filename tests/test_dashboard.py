@@ -28,3 +28,24 @@ def test_http_dashboard_and_json_endpoint(tmp_path):
         assert payload["offline_only"] is True
     finally:
         server.shutdown(); server.server_close()
+
+
+def test_orchestrator_state_is_read_only_and_normalized(tmp_path):
+    state = tmp_path / "orchestrator-state.json"
+    state.write_text(json.dumps({"status": "paused", "stage": "risk-targets", "last_run_at": "2026-01-01T00:00:00Z", "errors": "none", "next_action": "review"}))
+    before = state.read_bytes()
+    status = collect_status(tmp_path)
+    assert status["orchestrator"]["status"] == "paused"
+    assert status["orchestrator"]["current_stage"] == "risk-targets"
+    assert status["orchestrator"]["last_run"] == "2026-01-01T00:00:00Z"
+    assert status["orchestrator"]["errors"] == ["none"]
+    assert status["orchestrator"]["next_action"] == "review"
+    assert state.read_bytes() == before
+
+
+def test_custom_state_path_is_supported(tmp_path):
+    state = tmp_path / "custom.json"
+    state.write_text(json.dumps({"state": "running", "current_stage": "export"}))
+    status = collect_status(tmp_path, state)
+    assert status["orchestrator"]["status"] == "running"
+    assert status["orchestrator"]["current_stage"] == "export"

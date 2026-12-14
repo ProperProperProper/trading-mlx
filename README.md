@@ -98,6 +98,68 @@ The dashboard reads immutable local artifacts read-only, binds to localhost by
 default, and has no exchange, order, paper-state, account-state, or live-data
 access.
 
+## Autonomous offline orchestration
+
+Status: **implemented, resumable, and offline-only**.
+
+Run one dry-run plan with:
+
+```sh
+python3 scripts/orchestrate_pipeline.py \
+  --bars-snapshot /path/to/copied/bars.sqlite3 \
+  --report /path/to/staged-backtest.json \
+  --latents ./artifacts/neural-jepa/latents.jsonl
+```
+
+Run continuously, with a five-minute polling interval, only when you want the
+offline stages to execute:
+
+```sh
+python3 scripts/orchestrate_pipeline.py \
+  --bars-snapshot /path/to/copied/bars.sqlite3 \
+  --report /path/to/staged-backtest.json \
+  --latents ./artifacts/neural-jepa/latents.jsonl \
+  --train --execute --watch --interval 300
+```
+
+The runner fingerprints inputs, uses an exclusive lock, retries failures,
+records stage state atomically, and skips unchanged completed stages. The
+dashboard refreshes its read-only view every five seconds; it does not start
+the orchestrator.
+
+The stage tree is:
+
+```text
+approved immutable bars.sqlite3 snapshot
+└─ validate source and safety scope
+   ├─ export canonical BYBIT JEPA
+   ├─ train/export Neural JEPA
+   ├─ ingest custom refinement and prepare risk targets
+   ├─ export per-decision strategy labels
+   ├─ join labels + latents and validate dataset
+   ├─ optional LM training (--execute only)
+   ├─ generated-output evaluation and baseline/refined/model replay
+   ├─ optional local adapter recompilation (--execute only)
+   └─ publish local read-only artifacts for dashboard inspection
+```
+
+Safety limits enforced by the orchestrator are:
+
+- read-only copied `bars.sqlite3` input only;
+- no `state.sqlite3`, paper state, live state, order state, credentials, or
+  exchange connectivity;
+- completed-candle and point-in-time leakage gates;
+- chronological split and immutable test-set checks;
+- no training unless dataset/refinement/leakage validation passes;
+- `train_models.sh` requires explicit `--execute`;
+- `recompile_local_model.py` is dry-run unless explicit `--execute` is given;
+- dashboard access is localhost-only, read-only, and metadata/artifact based;
+- no paper trading, live trading, order submission, or deployment.
+
+Resume state is stored in `artifacts/orchestrator-state.json` by default. A
+changed input fingerprint causes the dependent stage to run again; a matching
+completed stage is skipped. The lock prevents concurrent runs.
+
 Generated datasets, Neural JEPA checkpoints, adapters, compiled model files, databases, and caches are ignored by Git and must be regenerated locally from an approved snapshot.
 
 ## Requirements

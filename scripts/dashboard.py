@@ -22,7 +22,18 @@ def _file_status(path: Path) -> dict[str, Any]:
     return {"path": str(path), "exists": path.exists(), "size": path.stat().st_size if path.is_file() else 0}
 
 
-def collect_status(root: str | Path) -> dict[str, Any]:
+def _orchestrator_state(root: Path, state_path: Path | None) -> tuple[dict[str, Any], Path | None]:
+    candidates = [state_path] if state_path else [root / "orchestrator-state.json", root / "state/orchestrator.json", root / ".orchestrator/state.json"]
+    for path in candidates:
+        if path is not None and path.is_file():
+            raw = _json(path) or {}
+            errors = raw.get("errors", raw.get("error", []))
+            if not isinstance(errors, list): errors = [errors]
+            return {"status": raw.get("status", raw.get("state", "unknown")), "current_stage": raw.get("current_stage", raw.get("stage")), "last_run": raw.get("last_run", raw.get("last_run_at")), "errors": errors, "next_action": raw.get("next_action"), "state_path": str(path)}, path
+    return {"status": "unavailable", "current_stage": None, "last_run": None, "errors": [], "next_action": None, "state_path": str(candidates[0]) if candidates else None}, None
+
+
+def collect_status(root: str | Path, state_path: str | Path | None = None) -> dict[str, Any]:
     root = Path(root).resolve()
     data = _json(root / "data/manifest.json")
     jepa_dirs = sorted((root / "artifacts").glob("neural-jepa-*/manifest.json"))
@@ -30,6 +41,7 @@ def collect_status(root: str | Path) -> dict[str, Any]:
     evaluation_dirs = sorted((root / "evaluation").glob("manifest.json"))
     recompilation = root / "recompilation-manifest.json"
     adapters = {name: _file_status(root / name / "adapter_config.json") for name in ("adapters-7b-trading", "adapters-0.5b-trading")}
+    orchestrator, _ = _orchestrator_state(root, Path(state_path).resolve() if state_path else None)
     return {
         "offline_only": True,
         "read_only": True,
@@ -40,22 +52,23 @@ def collect_status(root: str | Path) -> dict[str, Any]:
         "evaluation": {"status": "available" if evaluation_dirs else "not-run", "manifests": [_file_status(p) for p in evaluation_dirs]},
         "recompilation": {"status": "complete" if recompilation.is_file() else "not-run", "manifest": _file_status(recompilation)},
         "adapters": adapters,
+        "orchestrator": orchestrator,
     }
 
 
 HTML = """<!doctype html><html><head><meta charset=utf-8><title>trading-mlx dashboard</title>
 <style>body{font:16px system-ui;background:#10141c;color:#e8edf5;max-width:1100px;margin:2rem auto;padding:0 1rem}h1{margin-bottom:.2rem}.sub{color:#9aa7ba}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem;margin-top:1.5rem}.card{background:#192231;border:1px solid #2b3a50;border-radius:10px;padding:1rem}.ok{color:#70e0a0}.muted{color:#9aa7ba}pre{white-space:pre-wrap;font-size:.8rem;color:#b7c4d8}</style></head>
 <body><h1>trading-mlx</h1><div class=sub>Offline, read-only pipeline status · refreshes every 5 seconds</div><div id=app>Loading…</div>
-<script>const labels={jepa:'JEPA',training:'Training dataset',refinement:'Strategy refinement',evaluation:'Evaluation',recompilation:'Recompilation'};
+<script>const labels={jepa:'JEPA',training:'Training dataset',refinement:'Strategy refinement',evaluation:'Evaluation',recompilation:'Recompilation',orchestrator:'Orchestrator'};
 function card(k,v){let s=v.status||'unknown';let detail=v.manifest||v.artifacts||v.manifests||'';return `<section class=card><h2>${labels[k]||k}</h2><div class=${s==='ready'||s==='dataset-ready'||s==='available'||s==='complete'?'ok':'muted'}>${s}</div><pre>${JSON.stringify(detail,null,2)}</pre></section>`}
 async function load(){let d=await fetch('/api/status').then(r=>r.json());app.innerHTML='<div class=grid>'+Object.keys(labels).map(k=>card(k,d[k])).join('')+'</div><p class=muted>Last refresh: '+new Date().toLocaleTimeString()+'</p>'}load();setInterval(load,5000)</script></body></html>"""
 
 
-def make_handler(root: Path, bars_db: Path | None = None):
+def make_handler(root: Path, bars_db: Path | None = None, state_path: Path | None = None):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path == "/api/status":
-                body = json.dumps(collect_status(root), sort_keys=True).encode()
+                body = json.dumps(collect_status(root, state_path), sort_keys=True).encode()
                 self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
             elif self.path == "/api/artifacts":
                 body = json.dumps({"artifacts": artifact_inventory(root)}, sort_keys=True).encode()
@@ -76,8 +89,9 @@ def main(argv=None):
     p = argparse.ArgumentParser(description="Serve a read-only trading-mlx dashboard")
     p.add_argument("--root", type=Path, default=Path(__file__).parents[1]); p.add_argument("--host", default="127.0.0.1"); p.add_argument("--port", type=int, default=8765)
     p.add_argument("--bars-db", type=Path)
+    p.add_argument("--state", "--orchestrator-state", dest="state", type=Path)
     args = p.parse_args(argv)
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(args.root.resolve(), args.bars_db.resolve() if args.bars_db else None))
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(args.root.resolve(), args.bars_db.resolve() if args.bars_db else None, args.state.resolve() if args.state else None))
     print(f"Read-only dashboard: http://{args.host}:{server.server_address[1]}")
     try: server.serve_forever()
     except KeyboardInterrupt: pass
