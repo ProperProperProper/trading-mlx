@@ -502,6 +502,8 @@ endpoints are `/api/status`, `/api/artifacts`, and `/api/bars`.
 
 ## Phase 6.75: Autonomous Offline Orchestration
 
+Generated-output evaluation remains an offline, separately invoked gate.
+
 Status: **implemented, resumable, and offline-only**.
 
 The native Python runner is `scripts/orchestrate_pipeline.py`. It supports a
@@ -531,13 +533,51 @@ immutable bars.sqlite3 snapshot
    ├─ custom refinement ingestion and risk-target preparation
    ├─ per-decision BYBIT label export
    ├─ JEPA/label join and strict dataset validation
-   └─ optional LM training (explicit execution gate)
+   ├─ optional LM training (explicit execution gate)
+   └─ capability evaluation (when all capability inputs are supplied)
 ```
 
-The orchestrator's implemented scope ends at dataset validation, or at the
-optional training stage. Generated-output evaluation, local adapter
-recompilation, and dashboard serving are separate manual commands and are not
-started by this runner.
+The orchestrator's implemented scope ends at dataset validation, optional
+training, and optional capability evaluation. Local adapter recompilation and
+dashboard serving are separate manual commands and are not started by this
+runner.
+
+Capability evaluation is enabled only when all of these are supplied:
+
+```text
+--model-output PATH
+--baseline-output PATH
+--refined-output PATH
+--canonical-jepa PATH
+--strategy-labels PATH
+--metadata PATH
+--evaluation-dir PATH
+```
+
+It runs `scripts/evaluate_capabilities.py` after strict dataset validation and
+requires identical decision-key coverage across canonical JEPA, labels,
+metadata, and all three generated-output files. It writes capability metrics,
+baseline/refined comparisons, drawdown attribution by action/agreement/regime,
+and an offline manifest. It never trains or executes live/paper trading.
+
+The direct command is:
+
+```sh
+python3 scripts/evaluate_capabilities.py \
+  --model-output /path/to/model.jsonl \
+  --baseline-output /path/to/baseline.jsonl \
+  --refined-output /path/to/refined.jsonl \
+  --canonical-jepa /path/to/canonical-jepa.jsonl \
+  --strategy-labels /path/to/strategy-labels.jsonl \
+  --metadata /path/to/aligned-metadata.jsonl \
+  --artifact-dir ./evaluation
+```
+
+The completed implementation gate is schema validation, stable-key alignment,
+canonical-JEPA/strategy-label comparison, drawdown attribution, baseline and
+refined comparison, and an `offline_only` manifest. This documents the gate
+and its tests; it does not claim a production-data pass without the six aligned
+input files.
 
 ### Required safety limits
 

@@ -22,6 +22,20 @@ def test_dry_run_is_dependency_ordered_and_does_not_write_state(tmp_path):
     assert not Path(args.state).exists()
 
 
+def test_capability_stage_is_wired_after_validation(tmp_path, monkeypatch):
+    bars, report, latents = fixture(tmp_path)
+    scripts = {}
+    for name in op.OFFLINE_SCRIPTS:
+        path = tmp_path / f"{name}.script"; path.write_text("x"); scripts[name] = path
+    monkeypatch.setattr(op, "OFFLINE_SCRIPTS", scripts)
+    values = {}
+    for name in ("model_output", "baseline_output", "refined_output", "canonical_jepa", "strategy_labels", "metadata"):
+        values[name] = tmp_path / f"{name}.jsonl"; values[name].write_text("{}\n")
+    args = type("Args", (), {"bars_snapshot": str(bars), "report": str(report), "latents": str(latents), "labels": str(tmp_path / "labels.jsonl"), "output_dir": str(tmp_path / "data"), "state": str(tmp_path / "state.json"), "train": False, "execute": False, "retries": 0, "retry_delay": 0.0, "evaluation_dir": str(tmp_path / "evaluation"), **{name: str(path) for name, path in values.items()}})()
+    result = op.run_pipeline(args, runner=lambda *a, **k: (_ for _ in ()).throw(AssertionError("dry-run executed")))
+    assert [row["stage"] for row in result["stages"]][-1] == "capability_evaluation"
+
+
 def test_execute_resumes_and_hashes_state(tmp_path, monkeypatch):
     bars, report, latents = fixture(tmp_path)
     labels = tmp_path / "labels.jsonl"; refinements = Path(str(labels) + ".refinements.json")

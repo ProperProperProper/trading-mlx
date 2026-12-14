@@ -51,6 +51,7 @@ scripts/train_models.sh                MLX-LM 7B/0.5B LoRA commands
 scripts/recompile_local_model.py       Native Python local recompilation gate
 scripts/evaluate_model.py              Held-out model evaluation
 scripts/evaluate_generated_outputs.py  Offline generated-output replay metrics
+scripts/evaluate_capabilities.py      Canonical JEPA/label/baseline capability gate
 scripts/replay_backtest.py             Offline decision replay
 scripts/dashboard.py                   Local read-only live status dashboard
 tests/                                 Pipeline and contract tests
@@ -138,14 +139,39 @@ approved immutable bars.sqlite3 snapshot
    ├─ export per-decision strategy labels
    ├─ join labels + latents and validate dataset
    ├─ optional LM training (--execute only)
-   ├─ optional LM training (--execute only)
-   └─ hand off to separate evaluation/recompilation/dashboard commands
+   ├─ capability evaluation (when all capability inputs are supplied)
+   └─ hand off to separate recompilation/dashboard commands
 ```
 
-The implemented orchestrator stops after dataset validation, or after the
-optional LM training stage. Generated-output evaluation, local adapter
-recompilation, and dashboard serving are separate commands; they are not
-automatically launched by `orchestrate_pipeline.py`.
+The implemented orchestrator stops after dataset validation, optional LM
+training, and optional capability evaluation. Local adapter recompilation and
+dashboard serving remain separate commands; they are not automatically
+launched by `orchestrate_pipeline.py`.
+
+Capability evaluation requires model, baseline, refined, canonical-JEPA,
+strategy-label, and aligned metadata JSONL inputs. When all are supplied, the
+orchestrator runs `scripts/evaluate_capabilities.py` after validation and
+writes `evaluation/capability_metrics.json`,
+`evaluation/capability_comparison.json`, and `evaluation/manifest.json`.
+The direct deterministic command is:
+
+```sh
+python3 scripts/evaluate_capabilities.py \
+  --model-output /path/to/model.jsonl \
+  --baseline-output /path/to/baseline.jsonl \
+  --refined-output /path/to/refined.jsonl \
+  --canonical-jepa /path/to/canonical-jepa.jsonl \
+  --strategy-labels /path/to/strategy-labels.jsonl \
+  --metadata /path/to/aligned-metadata.jsonl \
+  --artifact-dir ./evaluation
+```
+
+The completed gate validates exact output schemas and identical decision-key
+coverage, then records strategy-label agreement, canonical-JEPA action/regime
+coverage, drawdown attribution, and baseline/refined comparisons. It is an
+offline analysis step only: it does not train, place orders, or run live or
+paper execution. A real-data gate is not claimed until these aligned inputs
+are supplied and the command completes successfully.
 
 Safety limits enforced by the orchestrator are:
 
@@ -243,7 +269,7 @@ Review commands first with `./scripts/train_models.sh`. Execute only after the d
 The launcher trains the local 7B target and 0.5B draft with deterministic LoRA settings and a 1,024-token cap chosen to cover observed examples without truncation, then runs MLX-LM's held-out loss test. Full parsed-output evaluation is a separate offline step. The resulting local adapters can be merged/recompiled using installed MLX tooling. All work is offline.
 
 After generating baseline, refined, and model JSONL decisions, run the full
-offline comparison with `scripts/evaluate_generated_outputs.py`. It validates
+offline **Generated-output evaluation** with `scripts/evaluate_generated_outputs.py`. It validates
 the strict decision schema and reports total return, max drawdown, Sharpe,
 win rate, profit factor, trade count, exposure, equity curves, and baseline
 comparisons under identical fees, slippage, and funding assumptions.

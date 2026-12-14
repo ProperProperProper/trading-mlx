@@ -58,3 +58,10 @@ def test_dashboard_discovers_evaluation_manifests_under_artifacts(tmp_path):
     status = collect_status(tmp_path)
     assert status["evaluation"]["status"] == "available"
     assert status["evaluation"]["manifests"][0]["exists"] is True
+
+
+def test_dashboard_reports_capability_evaluation(tmp_path):
+    evaluation = tmp_path / "evaluation"; evaluation.mkdir()
+    (evaluation / "manifest.json").write_text(json.dumps({"schema": "trading-mlx.capability-evaluation.v1", "records": 3}))
+    status = collect_status(tmp_path)
+    assert status["capability_evaluation"]["status"] == "available"

@@ -26,6 +26,7 @@ OFFLINE_SCRIPTS = {
     "validate": ROOT / "scripts/validate_dataset.py",
     "train": ROOT / "scripts/train_models.sh",
     "neural": ROOT / "scripts/neural_jepa/pipeline.py",
+    "capability": ROOT / "scripts/evaluate_capabilities.py",
 }
 FORBIDDEN = ("state.sqlite", "paper", "live", "order", "execution", "fallback")
 
@@ -137,6 +138,11 @@ def build_stages(args: argparse.Namespace) -> list[Stage]:
     ])
     if args.train:
         stages.append(Stage("train", [str(scripts["train"]), "--execute"], data + [scripts["train"]], [ROOT / "adapters-7b-trading", ROOT / "adapters-0.5b-trading"]))
+    capability_inputs = [getattr(args, name, None) for name in ("model_output", "baseline_output", "refined_output", "canonical_jepa", "strategy_labels", "metadata")]
+    if all(capability_inputs):
+        capability = safe_input(scripts["capability"], "offline script capability")
+        evaluation_dir = safe_output(Path(getattr(args, "evaluation_dir", ROOT / "evaluation")).resolve())
+        stages.append(Stage("capability_evaluation", [sys.executable, str(capability), "--model-output", str(safe_input(Path(args.model_output), "model output")), "--baseline-output", str(safe_input(Path(args.baseline_output), "baseline output")), "--refined-output", str(safe_input(Path(args.refined_output), "refined output")), "--canonical-jepa", str(safe_input(Path(args.canonical_jepa), "canonical JEPA")), "--strategy-labels", str(safe_input(Path(args.strategy_labels), "strategy labels")), "--metadata", str(safe_input(Path(args.metadata), "evaluation metadata")), "--artifact-dir", str(evaluation_dir)], [capability, *[safe_input(Path(value), "capability input") for value in capability_inputs]], [evaluation_dir / "manifest.json", evaluation_dir / "capability_metrics.json", evaluation_dir / "capability_comparison.json"]))
     return stages
 
 
@@ -221,6 +227,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--bars-snapshot")
     parser.add_argument("--report")
     parser.add_argument("--latents")
+    parser.add_argument("--model-output")
+    parser.add_argument("--baseline-output")
+    parser.add_argument("--refined-output")
+    parser.add_argument("--canonical-jepa")
+    parser.add_argument("--strategy-labels")
+    parser.add_argument("--metadata")
+    parser.add_argument("--evaluation-dir", default=str(ROOT / "evaluation"))
     parser.add_argument("--labels", default=str(ROOT / "source-export/bybit_decisions.jsonl"))
     parser.add_argument("--output-dir", default=str(ROOT / "data"))
     parser.add_argument("--state", default=str(ROOT / "artifacts/orchestrator-state.json"))
