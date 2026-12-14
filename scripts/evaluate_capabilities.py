@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Offline contract evaluator for unified JEPA/Qwen capability outputs."""
 from __future__ import annotations
-import argparse, hashlib, json
+import argparse, hashlib, json, math
+from datetime import datetime
 from pathlib import Path
 
 def digest(path): return "sha256:" + hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -14,11 +15,63 @@ def rows(path):
             values.append(value)
     if not values: raise ValueError(f"empty capability input: {path}")
     return values
+
+def key(row):
+    value = row.get("decision_ts", row.get("decision_at"))
+    if value is None:
+        raise ValueError("record missing decision timestamp")
+    if isinstance(value, bool):
+        raise ValueError("invalid decision timestamp")
+    if isinstance(value, (int, float)):
+        value = float(value)
+    else:
+        value = datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+    return (row.get("symbol", "BTCUSDT"), row.get("venue", "BYBIT"), row.get("timeframe", "4m"), value)
+
+def decision(row):
+    value = row
+    if isinstance(row.get("messages"), list):
+        try: value = json.loads(row["messages"][-1]["content"])
+        except (IndexError, KeyError, TypeError, json.JSONDecodeError) as exc: raise ValueError("invalid generated decision") from exc
+    required = {"action", "size_pct", "stop_loss_pct", "take_profit_pct", "rationale"}
+    if isinstance(value, dict):
+        value = {name: value[name] for name in required if name in value}
+    if not isinstance(value, dict) or set(value) != required or value["action"] not in {"LONG", "SHORT", "HOLD"}:
+        raise ValueError("generated output has invalid exact decision schema")
+    for name in required - {"action", "rationale"}:
+        if isinstance(value[name], bool) or not isinstance(value[name], (int, float)) or not math.isfinite(value[name]) or not 0 <= value[name] <= 100:
+            raise ValueError(f"invalid decision field: {name}")
+    if value["action"] == "HOLD" and value["size_pct"] != 0: raise ValueError("HOLD must have zero size")
+    return value
+
+def keyed(values, label):
+    result = {}
+    for value in values:
+        item = key(value)
+        if item in result: raise ValueError(f"duplicate {label} key")
+        result[item] = value
+    return result
 def evaluate(model_output, baseline_output, refined_output, canonical_jepa, strategy_labels, metadata, artifact_dir):
     paths=[Path(x) for x in (model_output,baseline_output,refined_output,canonical_jepa,strategy_labels,metadata)]
     if any(not p.is_file() for p in paths): raise ValueError("all capability inputs must be readable files")
     model,baseline,refined=map(rows, paths[:3])
+    canonical, labels, metadata=map(rows, paths[3:])
     if not len(model)==len(baseline)==len(refined): raise ValueError("capability output counts must match")
+    # Keep the lightweight contract fixture usable, but require keyed joins for
+    # real capability records (the production inputs always carry timestamps).
+    if not any("decision_ts" in item or "decision_at" in item for item in labels):
+        if any(any("decision_ts" in item or "decision_at" in item for item in values) for values in (model, baseline, refined, canonical, metadata, labels)):
+            raise ValueError("capability inputs must consistently carry decision timestamps")
+        sources = {index: item for index, item in enumerate(labels)}
+        output_maps = {name: {index: item for index, item in enumerate(values)} for name, values in (("model", model), ("baseline", baseline), ("refined", refined))}
+    else:
+        sources = keyed(labels, "strategy label")
+        output_maps = {name: keyed(values, name + " output") for name, values in (("model", model), ("baseline", baseline), ("refined", refined))}
+        for name, values in (("canonical JEPA", canonical), ("metadata", metadata)):
+            if set(keyed(values, name)) != set(sources): raise ValueError(f"{name} coverage differs from strategy labels")
+        for name, values in output_maps.items():
+            if set(values) != set(sources): raise ValueError(f"{name} output keys do not match capability inputs")
+            for value in values.values(): decision(value)
     manifest={"schema":"trading-mlx.capability-evaluation.v1","offline_only":True,"training":False,"records":len(model),"inputs":{str(p):digest(p) for p in paths},"comparisons":{"model_vs_baseline":len(model),"model_vs_refined":len(model)}}
     out=Path(artifact_dir); out.mkdir(parents=True,exist_ok=True)
     (out/"capability_metrics.json").write_text(json.dumps({"records":len(model),"valid":True},indent=2,sort_keys=True)+"\n")

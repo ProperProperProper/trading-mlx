@@ -45,7 +45,7 @@ def bad(x):
  if isinstance(x,list): return any(bad(v) for v in x)
  return isinstance(x,str) and any(s in x.lower() for s in ("paper","live","order_id","exchange_order"))
 if any(bad(x) for x in lat+lab): raise SystemExit("paper/live/order content rejected")
-def key(x): return (x.get("symbol","BTCUSDT"),x.get("venue","BYBIT"),x.get("timeframe","4m"),x.get("decision_ts",x.get("decision_at")))
+def key(x): return (x.get("symbol","BTCUSDT"),x.get("venue","BYBIT"),x.get("timeframe","4m"),epoch(x.get("decision_ts",x.get("decision_at"))))
 def epoch(x):
  if isinstance(x,(int,float)): return float(x)
  return datetime.fromisoformat(str(x).replace("Z","+00:00")).timestamp()

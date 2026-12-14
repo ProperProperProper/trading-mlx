@@ -18,3 +18,21 @@ def test_capability_evaluation_rejects_count_mismatch(tmp_path):
     try: evaluate(*paths,tmp_path/"out")
     except ValueError as exc: assert "counts" in str(exc)
     else: raise AssertionError("mismatched outputs accepted")
+
+def test_capability_evaluation_joins_numeric_and_iso_timestamps(tmp_path):
+    label = {"decision_ts": 1704067200, "symbol": "BTCUSDT", "venue": "BYBIT", "timeframe": "4m", "label": {"action": "HOLD"}}
+    keyed = {"decision_at": "2024-01-01T00:00:00Z", "symbol": "BTCUSDT", "venue": "BYBIT", "timeframe": "4m"}
+    decision = dict(keyed, action="HOLD", size_pct=0, stop_loss_pct=1, take_profit_pct=2, rationale="offline")
+    paths = []
+    for i, values in enumerate(([decision], [decision], [decision], [keyed], [label], [keyed])):
+        path = tmp_path / f"input{i}.jsonl"; path.write_text(json.dumps(values[0]) + "\n"); paths.append(path)
+    assert evaluate(*paths, tmp_path / "out")["records"] == 1
+
+def test_capability_evaluation_rejects_invalid_decision(tmp_path):
+    value = {"decision_ts": 1, "action": "HOLD", "size_pct": 5, "stop_loss_pct": 1, "take_profit_pct": 2, "rationale": "bad"}
+    paths = []
+    for i in range(6):
+        path = tmp_path / f"input{i}.jsonl"; path.write_text(json.dumps(value) + "\n"); paths.append(path)
+    try: evaluate(*paths, tmp_path / "out")
+    except ValueError as exc: assert "HOLD" in str(exc)
+    else: raise AssertionError("invalid decision accepted")
