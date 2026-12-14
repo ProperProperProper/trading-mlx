@@ -150,6 +150,23 @@ Gate: every scored decision has an auditable label or explicit replay rejection,
 all trade-to-signal mappings use `signal_time`, and the output passes the
 `trading-mlx` JEPA-label integration validator.
 
+## Phase 2.8: Pre-training Risk-Target Preparation
+
+`scripts/prepare_risk_targets.py` consumes refined offline candidate outcomes
+and records the deterministic objective:
+
+```text
+reward = profit - lambda * max_drawdown
+```
+
+It requires finite profit and nonnegative max drawdown, preserves every input
+candidate, records profitability and ranking metadata, and does not train or
+modify a model. The output is an intermediate risk-target artifact used by the
+handoff gate. Deterministic output and explicit numeric fields are required.
+
+Gate: risk-target tests pass and the artifact is generated from the matching
+refinement sidecar before LM training.
+
 ## Phase 2.9: Profitable / High-Drawdown Refinement Handoff
 
 This phase is the required bridge between BYBIT research refinement and LM
@@ -308,7 +325,7 @@ Train the 0.5B model on the **exact same** `./data` so its token distribution an
 
 This phase is implemented but intentionally not run. Recompilation means
 offline fusion of the approved LoRA adapters into local MLX model directories.
-It must use native Python or Rust orchestration. No Bash recompilation
+It uses native Python orchestration. No Bash recompilation
 implementation or wrapper is permitted.
 
 The required entry point is:
@@ -328,10 +345,15 @@ From `/Users/local.local/Projects/trading-mlx`, first review without writes:
 ```sh
 /Users/local.local/.local/share/uv/tools/mlx-lm/bin/python \
   scripts/recompile_local_model.py \
-  --target-adapter ./adapters-7b-trading \
-  --draft-adapter ./adapters-0.5b-trading \
-  --target-output ./custom-7b-trading \
-  --draft-output ./custom-0.5b-trading
+  --model mlx-community/Qwen2.5-Coder-7B-Instruct-4bit \
+  --adapter ./adapters-7b-trading \
+  --output ./custom-7b-trading
+
+/Users/local.local/.local/share/uv/tools/mlx-lm/bin/python \
+  scripts/recompile_local_model.py \
+  --model mlx-community/Qwen2.5-Coder-0.5B-Instruct-4bit \
+  --adapter ./adapters-0.5b-trading \
+  --output ./custom-0.5b-trading
 ```
 
 Only after all dataset, refinement, leakage, and adapter gates pass:
@@ -339,14 +361,14 @@ Only after all dataset, refinement, leakage, and adapter gates pass:
 ```sh
 /Users/local.local/.local/share/uv/tools/mlx-lm/bin/python \
   scripts/recompile_local_model.py \
-  --target-adapter ./adapters-7b-trading \
-  --draft-adapter ./adapters-0.5b-trading \
-  --target-output ./custom-7b-trading \
-  --draft-output ./custom-0.5b-trading \
+  --model mlx-community/Qwen2.5-Coder-7B-Instruct-4bit \
+  --adapter ./adapters-7b-trading \
+  --output ./custom-7b-trading \
   --execute
 ```
 
-The Python/Rust gate may invoke the installed `/Users/local.local/.local/bin/mlx_lm.fuse`
+Run the execute command separately for the 0.5B model when ready. The Python
+gate may invoke the installed `/Users/local.local/.local/bin/mlx_lm.fuse`
 primitive internally. Do not add a shell wrapper or bypass the gate with
 direct recompilation commands in the end-to-end workflow.
 
@@ -366,22 +388,21 @@ adapters-7b-trading/adapter_config.json
 adapters-0.5b-trading/adapter_config.json
 ```
 
-Outputs:
+Outputs per invocation:
 
 ```text
-custom-7b-trading/
-custom-0.5b-trading/
-recompilation-manifest.json
+custom-7b-trading/  (or custom-0.5b-trading/)
 ```
 
-The manifest must record base-model identifiers, adapter and dataset hashes,
-Neural JEPA hash, MLX/MLX-LM versions, the dry-run/execute mode, exact
-commands, output hashes, and timestamp. Both fused directories must contain
+The current script validates the base model path, adapter configuration,
+distinct output path, forbidden runtime paths, and optional GGUF path. It does
+not currently validate dataset/JEPA hashes or write a recompilation manifest;
+those are future provenance-hardening work. Each fused directory must contain
 valid MLX configuration and weight artifacts before Phase 5 begins.
 
 Gate status: `BLOCKED` until the final dataset/test split is frozen and all
-prior gates pass; `PASS` only after both native fusions and manifest hashing
-complete. Current status is implemented and intentionally not run.
+prior gates pass; `PASS` after each approved native fusion completes and its
+output is inspected. Current status is implemented and intentionally not run.
 
 ---
 

@@ -4,6 +4,10 @@ data/*.metadata.jsonl
 data/manifest.json
 artifacts/
 adapters-*/
+source-export/
+custom-*/
+fused-*/
+recompilation-manifest.json
 *.sqlite3
 *.db
 *.safetensors
@@ -16,6 +20,11 @@ __pycache__/
 .env
 .env.*
 *.log
+*.pyc
+*.swp
+.coverage
+.mypy_cache/
+.ruff_cache/
 
 # macOS
 .DS_Store

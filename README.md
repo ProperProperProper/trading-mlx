@@ -48,7 +48,7 @@ scripts/prepare_risk_targets.py        Profit/drawdown target preparation
 scripts/prepare_jepa_training_data.sh  JEPA/label join and dataset build
 scripts/validate_dataset.py            Schema and leakage validation
 scripts/train_models.sh                MLX-LM 7B/0.5B LoRA commands
-scripts/recompile_local_model.py       Native Python/Rust local recompilation gate
+scripts/recompile_local_model.py       Native Python local recompilation gate
 scripts/evaluate_model.py              Held-out model evaluation
 scripts/replay_backtest.py             Offline decision replay
 tests/                                 Pipeline and contract tests
@@ -60,7 +60,7 @@ Generated datasets, Neural JEPA checkpoints, adapters, compiled model files, dat
 
 - macOS with Apple Silicon and Metal support
 - Rust toolchain for the BYBIT exporter
-- Python 3, MLX, and MLX-LM
+- Python 3.10+, MLX, and MLX-LM
 - A read-only copy of BYBIT `bars.sqlite3`
 - A matching offline staged-backtest report
 
@@ -105,6 +105,10 @@ python3 scripts/validate_dataset.py --data-dir ./data --strict
 
 Preparation fails closed if the refinement sidecar is absent, labels are not explicit, timestamps are future-dated, latent coverage is incomplete, or forbidden live/paper/order content is present.
 
+The preparation step also records the risk target `profit - lambda * max_drawdown`
+for every refined candidate. This metadata is an input gate; it does not train
+the model or turn aggregate rankings into labels.
+
 ### 4. Fine-tune and evaluate
 
 Review commands first with `./scripts/train_models.sh`. Execute only after the dataset gates pass:
@@ -113,11 +117,11 @@ Review commands first with `./scripts/train_models.sh`. Execute only after the d
 ./scripts/train_models.sh --execute
 ```
 
-The launcher trains the local 7B target and 0.5B draft with deterministic LoRA settings and a 1,024-token cap chosen to cover observed examples without truncation, then runs held-out evaluation. The resulting local adapters can be merged/recompiled using installed MLX tooling. All work is offline.
+The launcher trains the local 7B target and 0.5B draft with deterministic LoRA settings and a 1,024-token cap chosen to cover observed examples without truncation, then runs MLX-LM's held-out loss test. Full parsed-output evaluation is a separate offline step. The resulting local adapters can be merged/recompiled using installed MLX tooling. All work is offline.
 
 ## Local model recompilation
 
-Local recompilation must use the native Python/Rust entry point
+Local recompilation must use the native Python entry point
 `scripts/recompile_local_model.py`. There is deliberately no Bash
 recompilation implementation. The command is dry-run by default and cannot
 write fused artifacts unless `--execute` is supplied.
@@ -127,10 +131,15 @@ Review the exact actions first:
 ```sh
 /Users/local.local/.local/share/uv/tools/mlx-lm/bin/python \
   scripts/recompile_local_model.py \
-  --target-adapter ./adapters-7b-trading \
-  --draft-adapter ./adapters-0.5b-trading \
-  --target-output ./custom-7b-trading \
-  --draft-output ./custom-0.5b-trading
+  --model mlx-community/Qwen2.5-Coder-7B-Instruct-4bit \
+  --adapter ./adapters-7b-trading \
+  --output ./custom-7b-trading
+
+/Users/local.local/.local/share/uv/tools/mlx-lm/bin/python \
+  scripts/recompile_local_model.py \
+  --model mlx-community/Qwen2.5-Coder-0.5B-Instruct-4bit \
+  --adapter ./adapters-0.5b-trading \
+  --output ./custom-0.5b-trading
 ```
 
 After the dataset, refinement, leakage, and adapter gates are approved, opt
@@ -139,21 +148,19 @@ in explicitly:
 ```sh
 /Users/local.local/.local/share/uv/tools/mlx-lm/bin/python \
   scripts/recompile_local_model.py \
-  --target-adapter ./adapters-7b-trading \
-  --draft-adapter ./adapters-0.5b-trading \
-  --target-output ./custom-7b-trading \
-  --draft-output ./custom-0.5b-trading \
+  --model mlx-community/Qwen2.5-Coder-7B-Instruct-4bit \
+  --adapter ./adapters-7b-trading \
+  --output ./custom-7b-trading \
   --execute
 ```
 
-The required inputs are `data/manifest.json`, the three dataset JSONL files,
-the Neural JEPA manifest/checkpoint, and both LoRA adapter directories. The
-required outputs are both fused MLX model directories plus a recompilation
-manifest containing base-model IDs, adapter hashes, dataset/JEPA hashes,
-MLX-LM version, commands, and output hashes. This phase is implemented but
-intentionally not run.
+Run the same command separately for the 0.5B model and adapter when ready.
+The Python gate validates one model, one adapter, and one distinct output per
+invocation. Dataset and Neural JEPA gates must be completed separately before
+this step; the current script does not create a recompilation manifest or
+hash fused outputs. This phase is implemented but intentionally not run.
 
-The native Python/Rust gate may invoke the installed MLX-LM fusion primitive;
+The native Python gate may invoke the installed MLX-LM fusion primitive;
 do not replace it with a new shell wrapper or Bash implementation.
 
 ## MLX-LM LoRA fuse/export reference
