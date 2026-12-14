@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Safely plan or execute an offline MLX adapter fusion."""
 from __future__ import annotations
-import argparse, hashlib, importlib.metadata, json, os, shlex, shutil, subprocess, sys
+import argparse, hashlib, importlib.metadata, json, os, shlex, subprocess, sys
 import re, tempfile
 from pathlib import Path
 from offline_env import offline_environment
 from mlx_tools import resolve_executable
 
 FORBIDDEN = ("runtime", "paper", "live", "order", "execution", "state.sqlite", "fallback")
-FUSER = os.environ.get("MLX_FUSE_BIN") or shutil.which("mlx_lm.fuse")
 
 def atomic_write_json(path: Path, payload):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -48,7 +47,7 @@ def build_commands(model: Path, adapter: Path, output: Path, *, dequantize=False
     if not adapter.is_dir(): raise ValueError(f"adapter path is not a directory: {adapter}")
     if not (adapter / "adapter_config.json").is_file(): raise ValueError(f"adapter_config.json missing: {adapter}")
     if not output.parent.is_dir(): raise ValueError(f"output parent directory does not exist: {output.parent}")
-    fuser = FUSER or resolve_executable("MLX_FUSE_BIN", "mlx_lm.fuse", label="MLX fuser")
+    fuser = resolve_executable("MLX_FUSE_BIN", "mlx_lm.fuse", label="MLX fuser")
     command = [fuser, "--model", str(model), "--adapter-path", str(adapter), "--save-path", str(output)]
     if dequantize: command.append("--dequantize")
     commands = [command]

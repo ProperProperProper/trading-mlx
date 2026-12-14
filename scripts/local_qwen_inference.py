@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse, hashlib, json, os, subprocess, tempfile
 from pathlib import Path
 from offline_env import offline_environment
-from mlx_tools import resolve_executable
+from mlx_tools import resolve_executable, validate_executable
 
 def digest(path): return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def atomic_write(path, text):
@@ -22,7 +22,7 @@ def infer(model, inputs, outputs, generator=None, max_tokens=256):
     if max_tokens < 1 or outputs.exists(): raise ValueError("max_tokens must be positive and output must not already exist")
     rows=[json.loads(x) for x in inputs.read_text().splitlines() if x.strip()]
     if not rows: raise ValueError("input JSONL is empty")
-    executable = generator or resolve_executable("MLX_GENERATE_BIN", "mlx_lm.generate", label="MLX generator")
+    executable = str(validate_executable(generator, label="MLX generator")) if generator else resolve_executable("MLX_GENERATE_BIN", "mlx_lm.generate", label="MLX generator")
     results=[]
     for row in rows:
         prompt=row["messages"][1]["content"] if isinstance(row,dict) and isinstance(row.get("messages"),list) and len(row["messages"]) >= 2 else row.get("prompt") if isinstance(row,dict) else None

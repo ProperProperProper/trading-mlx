@@ -40,9 +40,14 @@ def test_execute_is_explicit_and_checks_binary(tmp_path):
     env = os.environ.copy()
     env["MLX_FUSE_BIN"] = str(tmp_path / "missing-fuser")
     result = subprocess.run([sys.executable, str(SCRIPT), "--model", str(model), "--adapter", str(adapter), "--output", str(output), "--execute"], env=env, capture_output=True, text=True)
-    assert "Offline command:" in result.stdout
-    assert result.returncode == 2 and "missing executable" in result.stderr
+    assert result.returncode == 2 and "not an executable" in result.stderr
     assert not output.exists()
+
+def test_dry_run_rejects_non_executable_fuser_override(tmp_path, monkeypatch):
+    model, adapter, output = fixture(tmp_path)
+    monkeypatch.setenv("MLX_FUSE_BIN", str(tmp_path / "missing-fuser"))
+    result = run(model, adapter, output)
+    assert result.returncode == 2 and "not an executable" in result.stderr
 
 def test_execute_writes_deterministic_manifest_with_hashes(tmp_path):
     model, adapter, output = fixture(tmp_path)

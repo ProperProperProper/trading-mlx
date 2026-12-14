@@ -27,6 +27,13 @@ def test_inference_refuses_existing_output(tmp_path):
     except ValueError as exc: assert "output" in str(exc)
     else: raise AssertionError("existing output accepted")
 
+def test_inference_rejects_non_executable_generator(tmp_path):
+    model=tmp_path/"model"; model.mkdir(); inputs=tmp_path/"inputs"; inputs.write_text(json.dumps({"prompt":"x"})+"\n")
+    generator=tmp_path/"generator"; generator.write_text("not executable")
+    try: infer(model, inputs, tmp_path/"out", str(generator))
+    except ValueError as exc: assert "not an executable" in str(exc)
+    else: raise AssertionError("non-executable generator accepted")
+
 def test_cli_does_not_require_ml_or_live_dependencies(tmp_path):
     result=subprocess.run([sys.executable, str(Path(__file__).parents[1]/"scripts/local_qwen_inference.py"), "--help"],capture_output=True,text=True)
     assert result.returncode == 0 and "--generator" in result.stdout
