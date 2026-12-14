@@ -1,0 +1,16 @@
+import json, subprocess, sys
+from pathlib import Path
+ROOT=Path(__file__).parents[1]; S=ROOT/"scripts"
+def run(*a): return subprocess.run([sys.executable,*map(str,a)],capture_output=True,text=True)
+def valid(): return {"action":"LONG","size_pct":10,"stop_loss_pct":1,"take_profit_pct":2,"rationale":"point-in-time"}
+def test_evaluate_and_manifest(tmp_path):
+    t=tmp_path/"test"; o=tmp_path/"out"; t.write_text("{}\n"); o.write_text(json.dumps(valid())+"\n"); art=tmp_path/"evaluation"
+    assert run(S/"evaluate_model.py","--test-input",t,"--outputs",o,"--artifact-dir",art).returncode==0
+    assert json.loads((art/"manifest.json").read_text())["temperature"]==0
+def test_evaluate_rejects_bad_output(tmp_path):
+    t,o=tmp_path/"t",tmp_path/"o"; t.write_text("{}\n"); o.write_text(json.dumps({**valid(),"action":"HOLD"})+"\n")
+    assert run(S/"evaluate_model.py","--test-input",t,"--outputs",o,"--artifact-dir",tmp_path/"a").returncode!=0
+def test_replay_requires_explicit_costs(tmp_path):
+    d,b=tmp_path/"d",tmp_path/"b"; d.write_text(json.dumps(valid())+"\n"); b.write_text(json.dumps({"entry":100,"exit":101})+"\n")
+    assert run(S/"replay_backtest.py","--decisions",d,"--bars",b,"--output",tmp_path/"r").returncode!=0
+    assert run(S/"replay_backtest.py","--decisions",d,"--bars",b,"--output",tmp_path/"r","--fee-bps","1","--slippage-bps","1","--funding-bps","0").returncode==0

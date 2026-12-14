@@ -1,0 +1,177 @@
+"""Small, auditable neural JEPA implementation using MLX.
+
+The only supported source is a copied SQLite database whose filename is
+``bars.sqlite3``.  This module never opens, writes, or discovers account state.
+"""
+from __future__ import annotations
+
+import argparse, hashlib, json, math, os, sqlite3, sys
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, Iterable
+
+try:
+    import mlx.core as mx
+    import mlx.nn as nn
+    import mlx.optimizers as optim
+except ImportError as exc:  # clear failure for non-Apple/non-MLX environments
+    raise RuntimeError("Neural JEPA requires MLX. Run with /Users/local.local/.local/share/uv/tools/mlx-lm/bin/python") from exc
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+class BarsReader:
+    """Read-only, allowlisted access to ``bars`` in a copied database."""
+    def __init__(self, db_path: str | Path):
+        self.path = Path(db_path).resolve()
+        if self.path.name != "bars.sqlite3":
+            raise ValueError("source must be a copied/read-only bars.sqlite3")
+        if self.path.name in {"state.sqlite3", "paper_state.sqlite3"} or "paper" in self.path.name.lower():
+            raise ValueError("account/paper databases are forbidden")
+        if not self.path.is_file():
+            raise FileNotFoundError(self.path)
+
+    def read(self, symbol="BTCUSDT", timeframe="4m", start_ts=None, end_ts=None):
+        uri = f"file:{self.path}?mode=ro"
+        con = sqlite3.connect(uri, uri=True)
+        con.row_factory = sqlite3.Row
+        try:
+            q = "SELECT ts,o,h,l,c,v FROM bars WHERE symbol=? AND tf=?"
+            args: list[Any] = [symbol, timeframe]
+            if start_ts is not None: q += " AND ts>=?"; args.append(int(start_ts))
+            if end_ts is not None: q += " AND ts<=?"; args.append(int(end_ts))
+            q += " ORDER BY ts"
+            rows = [dict(r) for r in con.execute(q, args)]
+            if not rows: raise ValueError("no allowlisted bars matched symbol/timeframe")
+            if any(not all(math.isfinite(float(r[k])) for k in ("o","h","l","c","v")) for r in rows):
+                raise ValueError("non-finite OHLCV value")
+            if any(rows[i]["ts"] >= rows[i+1]["ts"] for i in range(len(rows)-1)):
+                raise ValueError("bars are not strictly chronological")
+            return rows
+        finally: con.close()
+
+
+@dataclass
+class Split:
+    train: list[int]; valid: list[int]; test: list[int]
+
+
+class CausalWindowDataset:
+    """OHLCV windows ending at decision time; targets are strictly future bars."""
+    def __init__(self, bars: list[dict], window=32, horizon=3, splits=(.7,.15,.15)):
+        if len(bars) <= window + horizon: raise ValueError("not enough bars for windows")
+        self.bars, self.window, self.horizon = bars, int(window), int(horizon)
+        import numpy as np
+        raw = np.asarray([[r["o"],r["h"],r["l"],r["c"],r["v"]] for r in bars], dtype=np.float32)
+        # Per-bar causal representation: relative OHLC to close, log-volume.
+        x = np.empty_like(raw); x[:, :4] = raw[:, :4] / raw[:, 3:4] - 1.0; x[:, 4] = np.log1p(np.maximum(raw[:,4], 0))
+        self.raw_features = x
+        endpoints = list(range(window-1, len(bars)-horizon))
+        n=len(endpoints); a=int(n*splits[0]); b=a+int(n*splits[1])
+        # Split on decision endpoints, then purge the tail of train/valid.
+        # A target is the future interval [i+1, i+horizon]; it must finish
+        # before the next split begins, otherwise its target crosses a split.
+        train_cut, valid_cut = endpoints[a], endpoints[b]
+        train = [i for i in endpoints[:a] if i + horizon < train_cut]
+        valid = [i for i in endpoints[a:b] if i + horizon < valid_cut]
+        self.split = Split(train, valid, endpoints[b:])
+        if not self.split.train or not self.split.valid or not self.split.test:
+            raise ValueError("chronological purge left an empty split")
+        self.purge = {
+            "train": len(endpoints[:a]) - len(train),
+            "valid": len(endpoints[a:b]) - len(valid),
+            "test": 0,
+        }
+        import numpy as np
+        train_x = np.concatenate([x[i-window+1:i+1] for i in self.split.train], axis=0)
+        self.mean = train_x.mean(axis=0).astype(np.float32); self.std = np.maximum(train_x.std(axis=0), 1e-6).astype(np.float32)
+
+    def arrays(self, name="train"):
+        import numpy as np
+        ids = list(range(self.window - 1, len(self.bars) - self.horizon)) if name == "all" else getattr(self.split, name)
+        contexts=[]; futures=[]; timestamps=[]
+        z=(self.raw_features-self.mean)/self.std
+        for i in ids:
+            contexts.append(z[i-self.window+1:i+1]); futures.append(z[i+1:i+1+self.horizon]); timestamps.append(int(self.bars[i]["ts"]))
+        return np.asarray(contexts, np.float32), np.asarray(futures, np.float32), timestamps
+
+
+class ContextEncoder(nn.Module):
+    def __init__(self, features, hidden, latent):
+        super().__init__(); self.fc1=nn.Linear(features, hidden); self.fc2=nn.Linear(hidden, latent)
+    def __call__(self, x): return self.fc2(nn.gelu(self.fc1(x.mean(axis=1))))
+
+class Predictor(nn.Module):
+    def __init__(self, latent, hidden, horizon):
+        super().__init__(); self.horizon=horizon; self.fc1=nn.Linear(latent,hidden); self.fc2=nn.Linear(hidden,latent*horizon)
+    def __call__(self,z): return self.fc2(nn.gelu(self.fc1(z))).reshape((z.shape[0],self.horizon,-1))
+
+class NeuralJEPA(nn.Module):
+    def __init__(self, features=5, hidden=64, latent=32, horizon=3):
+        super().__init__(); self.context=ContextEncoder(features,hidden,latent); self.target=ContextEncoder(features,hidden,latent); self.predictor=Predictor(latent,hidden,horizon); self.horizon=horizon
+        self.copy_target_from_context()
+
+    def copy_target_from_context(self):
+        def copy_tree(dst, src):
+            for key in src:
+                if isinstance(src[key], dict):
+                    copy_tree(dst[key], src[key])
+                else:
+                    dst[key] = src[key]
+        copy_tree(self.target, self.context)
+    def loss(self, context, future):
+        zc=self.context(context); zt=mx.stop_gradient(self.target(future)); pred=self.predictor(zc)
+        # target encoder sees one-bar future chunks, preserving multi-step targets.
+        targets=mx.stack([self.target(future[:,i:i+1,:]) for i in range(self.horizon)], axis=1)
+        return mx.mean((pred-mx.stop_gradient(targets))**2)
+    def latent(self, context): return self.context(context)
+
+
+def _ema(dst, src, decay):
+    for k in dst.parameters():
+        if isinstance(dst[k], dict): _ema(dst[k], src[k], decay)
+        else: dst[k] = decay * dst[k] + (1-decay) * src[k]
+
+def train(model, dataset, steps=100, batch_size=32, lr=1e-3, ema_decay=.996, seed=42):
+    if batch_size < 1 or lr <= 0 or not 0 <= ema_decay < 1 or steps < 1:
+        raise ValueError("steps/batch_size must be positive, learning_rate > 0, and 0 <= ema_decay < 1")
+    mx.random.seed(seed); opt=optim.Adam(learning_rate=lr); cx, fx, _=dataset.arrays("train")
+    def loss_fn(m, x, y): return m.loss(x,y)
+    value_and_grad=nn.value_and_grad(model, loss_fn)
+    for step in range(steps):
+        lo=(step*batch_size)%len(cx); hi=min(lo+batch_size,len(cx)); x=mx.array(cx[lo:hi]); y=mx.array(fx[lo:hi])
+        loss,grads=value_and_grad(model,x,y); opt.update(model,grads); mx.eval(model.parameters(),opt.state,loss)
+        _ema(model.target, model.context, ema_decay); mx.eval(model.target.parameters())
+    return model
+
+def save_checkpoint(model, path, dataset, config):
+    p=Path(path); p.parent.mkdir(parents=True,exist_ok=True); model.save_weights(str(p))
+    meta={"config":config,"normalization":{"mean":dataset.mean.tolist(),"std":dataset.std.tolist()},"checkpoint_sha256":sha256(p)}
+    p.with_suffix(p.suffix+".json").write_text(json.dumps(meta,indent=2,sort_keys=True)+"\n")
+
+def load_checkpoint(model, path): model.load_weights(str(path)); return model
+
+def export_latents(model, dataset, output, source_db, config):
+    out=Path(output); out.parent.mkdir(parents=True,exist_ok=True); source_hash=sha256(Path(source_db))
+    assigned={i:"train" for i in dataset.split.train}; assigned.update({i:"valid" for i in dataset.split.valid}); assigned.update({i:"test" for i in dataset.split.test})
+    with out.open("w") as f:
+        cx,_,ts=dataset.arrays("all"); z=model.latent(mx.array(cx)); mx.eval(z); vals=z.tolist()
+        for index,(t,v) in enumerate(zip(ts,vals)):
+            split=assigned.get(dataset.window - 1 + index, "train")
+            f.write(json.dumps({"schema_version":"neural-jepa-v1","split":split,"symbol":config.get("symbol","BTCUSDT"),"venue":"BYBIT","timeframe":config.get("timeframe","4m"),"decision_ts":t,"available_ts":t,"latent_vector":v,"provenance":{"source_db_sha256":source_hash,"encoder":"NeuralJEPA","config":config}},sort_keys=True)+"\n")
+
+def build_manifest(source_db, output_dir, config, dataset):
+    p=Path(output_dir); p.mkdir(parents=True,exist_ok=True); m={"schema_version":"neural-jepa-v1","source_db":str(Path(source_db).resolve()),"source_sha256":sha256(Path(source_db)),"config":config,"seed":config["seed"],"batch_size":config["batch_size"],"learning_rate":config["learning_rate"],"ema_decay":config["ema_decay"],"timeframe":config["timeframe"],"normalization":{"mean":dataset.mean.tolist(),"std":dataset.std.tolist()},"counts":{k:len(getattr(dataset.split,k)) for k in ("train","valid","test")},"purged_counts":dataset.purge}
+    (p/"manifest.json").write_text(json.dumps(m,indent=2,sort_keys=True)+"\n"); return m
+
+def main(argv=None):
+    ap=argparse.ArgumentParser(); ap.add_argument("--bars-db",required=True); ap.add_argument("--output-dir",required=True); ap.add_argument("--symbol",default="BTCUSDT"); ap.add_argument("--timeframe",default="4m"); ap.add_argument("--window",type=int,default=32); ap.add_argument("--horizon",type=int,default=3); ap.add_argument("--steps",type=int,default=100); ap.add_argument("--batch-size",type=int,default=32); ap.add_argument("--learning-rate",type=float,default=1e-3); ap.add_argument("--ema-decay",type=float,default=.996); ap.add_argument("--seed",type=int,default=42); args=ap.parse_args(argv)
+    bars=BarsReader(args.bars_db).read(args.symbol,args.timeframe); ds=CausalWindowDataset(bars,args.window,args.horizon); cfg=vars(args).copy(); cfg.pop("bars_db"); model=NeuralJEPA(horizon=args.horizon); train(model,ds,args.steps,args.batch_size,args.learning_rate,args.ema_decay,args.seed); out=Path(args.output_dir); save_checkpoint(model,out/"neural_jepa.safetensors",ds,cfg); build_manifest(args.bars_db,out,cfg,ds); export_latents(model,ds,out/"latents.jsonl",args.bars_db,cfg)
+
+if __name__ == "__main__": main()

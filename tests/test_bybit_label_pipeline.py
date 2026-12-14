@@ -1,0 +1,40 @@
+import json, subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).parents[1]
+PREP = ROOT / "scripts/prepare_jepa_training_data.sh"
+
+def write(path, rows):
+    path.write_text("\n".join(json.dumps(x) for x in rows) + "\n")
+
+def latent(t, split="train"):
+    return {"schema_version":"neural-jepa-v1","split":split,"symbol":"BTCUSDT","venue":"BYBIT","timeframe":"4m","decision_ts":t,"available_at":t,"event_at":t,"latent_vector":[.1,.2]}
+
+def label(t):
+    return {"schema_version":"bybit-trading-mlx-decision-v1","episode_id":f"e-{t}","symbol":"BTCUSDT","venue":"BYBIT","timeframe":"4m","decision_ts":t,"label":{"action":"LONG","size_pct":10,"stop_loss_pct":1,"take_profit_pct":2,"rationale":"causal strategy signal"},"provenance":{"completed_candles_only":True,"next_candle_execution":True}}
+
+def run(tmp, labels, latents, *extra):
+    lp, xp = tmp/"labels.jsonl", tmp/"latents.jsonl"
+    write(lp, labels); write(xp, latents)
+    write(tmp/"labels.jsonl.refinements.json", [{"candidate_id":"fixture","profit":1.0,"max_drawdown":2.0}])
+    return subprocess.run([str(PREP),"--labels",str(lp),"--latents",str(xp),"--output-dir",str(tmp/"out"),"--skip-export",*extra],capture_output=True,text=True)
+
+def test_dry_run_and_strict_join(tmp_path):
+    r=run(tmp_path,[label(100)],[latent(100)],"--dry-run")
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout)["counts"]["train"] == 1
+
+def test_missing_label_fails_closed(tmp_path):
+    r=run(tmp_path,[],[latent(100)])
+    assert r.returncode != 0 and "label" in (r.stderr+r.stdout).lower()
+
+def test_extra_label_fails_closed(tmp_path):
+    r=run(tmp_path,[label(100),label(200)],[latent(100)])
+    assert r.returncode != 0
+
+def test_paper_snapshot_rejected(tmp_path):
+    lp,xp=tmp_path/"labels.jsonl",tmp_path/"latents.jsonl"
+    write(lp,[label(100)]); write(xp,[latent(100)])
+    bad=tmp_path/"paper-bars.sqlite3"; bad.write_bytes(b"")
+    r=subprocess.run([str(PREP),"--bars-snapshot",str(bad),"--research-dir",str(tmp_path),"--latents",str(xp),"--output-dir",str(tmp_path/"out")],capture_output=True,text=True)
+    assert r.returncode != 0
