@@ -75,8 +75,12 @@ def validate_bars_snapshot(path: Path) -> None:
 def automatic_inputs(args: argparse.Namespace) -> None:
     if not getattr(args, "auto", False):
         return
-    data_root = Path(os.environ.get("BYBIT_BTC_GRID_DATA_DIR", Path.home() / "Library/Application Support/Bybit BTC Unified Grid Trader"))
-    source = Path(os.environ.get("BYBIT_BARS_DB", data_root / "bars.sqlite3"))
+    source_value = os.environ.get("TRADING_MLX_BARS_DB")
+    report_value = os.environ.get("TRADING_MLX_REPORT")
+    if not source_value or not report_value:
+        raise ValueError("standalone automatic mode requires TRADING_MLX_BARS_DB and TRADING_MLX_REPORT copied offline inputs")
+    source = Path(source_value)
+    report_path = Path(report_value).resolve()
     label_source = getattr(args, "label_source", None) or os.environ.get("TRADING_MLX_LABELS")
     refinements_source = getattr(args, "refinements_source", None) or os.environ.get("TRADING_MLX_REFINEMENTS")
     if not label_source or not refinements_source:
@@ -92,11 +96,10 @@ def automatic_inputs(args: argparse.Namespace) -> None:
     snapshot = ROOT / "artifacts/auto-snapshot/bars.sqlite3"
     if not getattr(args, "execute", False):
         args.bars_snapshot = str(source)
-        reports = sorted(data_root.glob("research/staged-backtest-*.json"))
         latents = sorted((ROOT / "artifacts").glob("neural-jepa-*/latents.jsonl"))
-        if not source.is_file() or not reports or not latents:
-            raise ValueError("automatic mode requires bars.sqlite3, a staged-backtest report, and Neural JEPA latents")
-        args.report = str(reports[-1]); args.latents = str(latents[-1]); return
+        if not source.is_file() or not report_path.is_file() or not latents:
+            raise ValueError("standalone automatic mode requires copied bars, report, and Neural JEPA latents")
+        args.report = str(report_path); args.latents = str(latents[-1]); return
     snapshot.parent.mkdir(parents=True, exist_ok=True)
     if source.is_file():
         temp = snapshot.with_suffix(".tmp.sqlite3")
@@ -107,12 +110,11 @@ def automatic_inputs(args: argparse.Namespace) -> None:
         finally:
             target_db.close(); source_db.close()
         temp.replace(snapshot)
-    reports = sorted(data_root.glob("research/staged-backtest-*.json"))
     latents = sorted((ROOT / "artifacts").glob("neural-jepa-*/latents.jsonl"))
-    if not snapshot.is_file() or not reports or not latents:
-        raise ValueError("automatic mode requires bars.sqlite3, a staged-backtest report, and Neural JEPA latents")
+    if not snapshot.is_file() or not report_path.is_file() or not latents:
+        raise ValueError("standalone automatic mode requires copied bars, report, and Neural JEPA latents")
     args.bars_snapshot = str(snapshot)
-    args.report = str(reports[-1])
+    args.report = str(report_path)
     args.latents = str(latents[-1])
 
 
