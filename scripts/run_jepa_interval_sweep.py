@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -37,6 +38,11 @@ def main(argv=None) -> int:
     p.add_argument("--window", type=int, default=32)
     p.add_argument("--horizon", type=int, default=3)
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--batch-size", type=int, default=32)
+    p.add_argument("--learning-rate", type=float, default=1e-3)
+    p.add_argument("--ema-decay", type=float, default=.996)
+    p.add_argument("--symbol", default="BTCUSDT")
+    p.add_argument("--python", dest="python_executable", default=os.environ.get("MLX_PYTHON", "/Users/local.local/.local/share/uv/tools/mlx-lm/bin/python"))
     p.add_argument("--start", type=parse_timeframe, default=1)
     p.add_argument("--end", type=parse_timeframe, default=35)
     args = p.parse_args(argv)
@@ -46,6 +52,14 @@ def main(argv=None) -> int:
         p.error("paper/live/order/state paths are forbidden")
     if args.steps <= 0:
         p.error("--steps must be positive")
+    if args.window <= 0 or args.horizon <= 0 or args.batch_size <= 0 or args.learning_rate <= 0 or not 0 < args.ema_decay < 1:
+        p.error("window, horizon, batch-size, learning-rate must be positive and ema-decay must be between 0 and 1")
+    interpreter = Path(args.python_executable)
+    if not interpreter.is_file():
+        p.error(f"MLX Python interpreter not found: {interpreter}")
+    probe = subprocess.run([str(interpreter), "-c", "import mlx"], capture_output=True, text=True)
+    if probe.returncode:
+        p.error(f"interpreter does not provide MLX: {interpreter}")
     if not 1 <= args.start <= args.end <= 35:
         p.error("interval range must be within 1m..35m")
     script = Path(__file__).with_name("neural_jepa") / "pipeline.py"
@@ -65,14 +79,20 @@ def main(argv=None) -> int:
                         and config.get("steps") == args.steps
                         and config.get("window") == args.window
                         and config.get("horizon") == args.horizon
-                        and config.get("seed") == args.seed):
+                        and config.get("seed") == args.seed
+                        and config.get("batch_size") == args.batch_size
+                        and config.get("learning_rate") == args.learning_rate
+                        and config.get("ema_decay") == args.ema_decay
+                        and config.get("symbol") == args.symbol):
                     continue
             except (OSError, json.JSONDecodeError):
                 pass
-        command = [sys.executable, str(script), "--bars-db", str(args.bars_db),
+        command = [str(interpreter), str(script), "--bars-db", str(args.bars_db),
                    "--output-dir", str(output), "--timeframe", timeframe,
                    "--steps", str(args.steps), "--window", str(args.window),
-                   "--horizon", str(args.horizon), "--seed", str(args.seed)]
+                   "--horizon", str(args.horizon), "--seed", str(args.seed),
+                   "--batch-size", str(args.batch_size), "--learning-rate", str(args.learning_rate),
+                   "--ema-decay", str(args.ema_decay), "--symbol", args.symbol]
         subprocess.run(command, check=True)
     return 0
 

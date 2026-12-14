@@ -59,7 +59,7 @@ class BarsReader:
             if any(not all(math.isfinite(float(r[k])) for k in ("o","h","l","c","v")) for r in rows):
                 raise ValueError("non-finite OHLCV value")
             expected = minutes * 60 if not (minutes > 1 and source_tf == "1m") else 60
-            if source_tf != "1m" and any(int(row["ts"]) % expected for row in rows):
+            if any(int(row["ts"]) % expected for row in rows):
                 raise ValueError(f"bars are not aligned to {expected}-second boundaries")
             if any(int(rows[i+1]["ts"]) - int(rows[i]["ts"]) != expected for i in range(len(rows)-1)):
                 raise ValueError(f"bars are not contiguous {expected}-second candles")
