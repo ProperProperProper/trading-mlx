@@ -57,7 +57,10 @@ def main(argv=None) -> int:
     interpreter = Path(args.python_executable)
     if not interpreter.is_file():
         p.error(f"MLX Python interpreter not found: {interpreter}")
-    probe = subprocess.run([str(interpreter), "-c", "import mlx"], capture_output=True, text=True)
+    try:
+        probe = subprocess.run([str(interpreter), "-c", "import mlx"], capture_output=True, text=True, timeout=15)
+    except subprocess.TimeoutExpired:
+        p.error(f"MLX interpreter probe timed out: {interpreter}")
     if probe.returncode:
         p.error(f"interpreter does not provide MLX: {interpreter}")
     if not 1 <= args.start <= args.end <= 35:

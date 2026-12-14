@@ -59,6 +59,9 @@ def automatic_inputs(args: argparse.Namespace) -> None:
         return
     data_root = Path(os.environ.get("BYBIT_BTC_GRID_DATA_DIR", Path.home() / "Library/Application Support/Bybit BTC Unified Grid Trader"))
     source = Path(os.environ.get("BYBIT_BARS_DB", data_root / "bars.sqlite3"))
+    source = source.resolve()
+    if source.name != "bars.sqlite3" or any(term in str(source).lower() for term in FORBIDDEN):
+        raise ValueError(f"automatic mode requires a safe copied bars.sqlite3 source: {source}")
     snapshot = ROOT / "artifacts/auto-snapshot/bars.sqlite3"
     if not getattr(args, "execute", False):
         args.bars_snapshot = str(source)
@@ -209,7 +212,11 @@ def run_pipeline(args: argparse.Namespace, runner: Callable[..., Any] = subproce
         for attempt in range(1, args.retries + 2):
             record["attempts"] = attempt
             try:
-                runner(stage.command, cwd=ROOT, check=True)
+                offline_env = os.environ.copy()
+                offline_env.update({"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "CARGO_NET_OFFLINE": "true"})
+                for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+                    offline_env.pop(key, None)
+                runner(stage.command, cwd=ROOT, check=True, env=offline_env)
                 record.update({"status": "completed", "outputs": output_hashes(stage.outputs), "completed_at": time.time()})
                 state["current_stage"] = None
                 save_state(state_file, state)
