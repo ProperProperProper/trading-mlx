@@ -32,7 +32,8 @@ class BarsReader:
         self.path = Path(db_path).resolve()
         if self.path.name != "bars.sqlite3":
             raise ValueError("source must be a copied/read-only bars.sqlite3")
-        if self.path.name in {"state.sqlite3", "paper_state.sqlite3"} or "paper" in self.path.name.lower():
+        forbidden = {part.lower() for part in self.path.parts} & {"paper", "live", "orders", "order", "state.sqlite3", "paper_state.sqlite3"}
+        if forbidden:
             raise ValueError("account/paper databases are forbidden")
         if not self.path.is_file():
             raise FileNotFoundError(self.path)
@@ -52,12 +53,14 @@ class BarsReader:
             rows = [dict(r) for r in con.execute(q, args)]
             if not rows and minutes > 1:
                 args[1] = "1m"
+                source_tf = "1m"
                 rows = [dict(r) for r in con.execute(q, args)]
             if not rows: raise ValueError("no allowlisted bars matched symbol/timeframe")
             if any(not all(math.isfinite(float(r[k])) for k in ("o","h","l","c","v")) for r in rows):
                 raise ValueError("non-finite OHLCV value")
-            if any(rows[i]["ts"] >= rows[i+1]["ts"] for i in range(len(rows)-1)):
-                raise ValueError("bars are not strictly chronological")
+            expected = minutes * 60 if not (minutes > 1 and source_tf == "1m") else 60
+            if any(int(rows[i+1]["ts"]) - int(rows[i]["ts"]) != expected for i in range(len(rows)-1)):
+                raise ValueError(f"bars are not contiguous {expected}-second candles")
             return aggregate_bars(rows, minutes) if minutes > 1 else rows
         finally: con.close()
 

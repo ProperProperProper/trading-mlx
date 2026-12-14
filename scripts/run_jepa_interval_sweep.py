@@ -8,11 +8,21 @@ called.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import subprocess
 import sys
 from pathlib import Path
 
 from neural_jepa.pipeline import parse_timeframe
+
+
+def file_hash(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def main(argv=None) -> int:
@@ -25,12 +35,25 @@ def main(argv=None) -> int:
     args = p.parse_args(argv)
     if args.bars_db.name != "bars.sqlite3" or not args.bars_db.is_file():
         p.error("--bars-db must be a readable copied bars.sqlite3")
+    if any(part.lower() in {"paper", "live", "order", "orders", "state.sqlite3", "paper_state.sqlite3"} for part in args.bars_db.resolve().parts):
+        p.error("paper/live/order/state paths are forbidden")
+    if args.steps <= 0:
+        p.error("--steps must be positive")
     if not 1 <= args.start <= args.end <= 35:
         p.error("interval range must be within 1m..35m")
     script = Path(__file__).with_name("neural_jepa") / "pipeline.py"
+    source_hash = file_hash(args.bars_db)
     for minutes in range(args.start, args.end + 1):
         timeframe = f"{minutes}m"
         output = args.output_root / timeframe
+        manifest = output / "manifest.json"
+        if manifest.is_file():
+            try:
+                existing = json.loads(manifest.read_text())
+                if existing.get("source_sha256") == source_hash and existing.get("timeframe") == timeframe:
+                    continue
+            except (OSError, json.JSONDecodeError):
+                pass
         command = [sys.executable, str(script), "--bars-db", str(args.bars_db),
                    "--output-dir", str(output), "--timeframe", timeframe,
                    "--steps", str(args.steps)]
