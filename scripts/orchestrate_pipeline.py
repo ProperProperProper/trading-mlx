@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 ROOT = Path(__file__).resolve().parents[1]
 OFFLINE_SCRIPTS = {
-    "labels": ROOT / "scripts/run_bybit_label_export.sh",
+    "labels": ROOT / "scripts/ingest_offline_labels.py",
     "prepare": ROOT / "scripts/prepare_jepa_training_data.sh",
     "validate": ROOT / "scripts/validate_dataset.py",
     "train": ROOT / "scripts/train_models.sh",
@@ -77,6 +77,12 @@ def automatic_inputs(args: argparse.Namespace) -> None:
         return
     data_root = Path(os.environ.get("BYBIT_BTC_GRID_DATA_DIR", Path.home() / "Library/Application Support/Bybit BTC Unified Grid Trader"))
     source = Path(os.environ.get("BYBIT_BARS_DB", data_root / "bars.sqlite3"))
+    label_source = os.environ.get("TRADING_MLX_LABELS")
+    refinements_source = os.environ.get("TRADING_MLX_REFINEMENTS")
+    if not label_source or not refinements_source:
+        raise ValueError("standalone automatic mode requires TRADING_MLX_LABELS and TRADING_MLX_REFINEMENTS copied offline inputs")
+    args.label_source = label_source
+    args.refinements_source = refinements_source
     source = source.resolve()
     if source.name != "bars.sqlite3" or any(term in str(source).lower() for term in FORBIDDEN):
         raise ValueError(f"automatic mode requires a safe copied bars.sqlite3 source: {source}")
@@ -181,7 +187,7 @@ def build_stages(args: argparse.Namespace) -> list[Stage]:
             raise ValueError(f"MLX Python does not exist or is unsafe: {mlx_python}")
         stages.append(Stage("neural_jepa", [str(mlx_python), str(scripts["neural"]), "--bars-db", str(bars), "--output-dir", str(neural_output), "--window", "32", "--horizon", "3", "--steps", "1000", "--seed", "42"], [bars, scripts["neural"]], [latents, neural_output / "manifest.json"]))
     stages.extend([
-        Stage("labels", [str(scripts["labels"]), str(bars), str(report), str(labels)], [bars, report, scripts["labels"]], [labels, Path(str(labels) + ".refinements.json")]),
+        Stage("labels", [str(scripts["labels"]), "--source", str(args.label_source if auto else labels), "--output", str(labels), "--refinements-source", str(args.refinements_source if auto else Path(str(labels) + ".refinements.json"))], [Path(args.label_source) if auto else scripts["labels"], Path(args.refinements_source) if auto else scripts["labels"], scripts["labels"]], [labels, Path(str(labels) + ".refinements.json")]),
         Stage("prepare", [str(scripts["prepare"]), "--bars-snapshot", str(bars), "--report", str(report), "--labels", str(labels), "--latents", str(latents), "--output-dir", str(output)], [bars, report, labels, latents, scripts["prepare"]], data),
         Stage("validate", [sys.executable, str(scripts["validate"]), "--data-dir", str(output), "--strict"], data + [scripts["validate"]], []),
     ])
@@ -312,6 +318,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--metadata")
     parser.add_argument("--evaluation-dir", default=str(ROOT / "evaluation"))
     parser.add_argument("--labels", default=str(ROOT / "source-export/bybit_decisions.jsonl"))
+    parser.add_argument("--label-source", default=None, help="copied offline labels input; no trading-bot workspace is accessed")
     parser.add_argument("--output-dir", default=str(ROOT / "data"))
     parser.add_argument("--state", default=str(ROOT / "artifacts/orchestrator-state.json"))
     parser.add_argument("--retries", type=int, default=2)
