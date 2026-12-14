@@ -13,6 +13,8 @@ import json
 import os
 import subprocess
 import sys
+import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 from offline_env import offline_environment
 
@@ -29,6 +31,17 @@ def file_hash(path: Path) -> str:
         for block in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(block)
     return digest.hexdigest()
+
+def validate_bars_db(path: Path) -> None:
+    con = sqlite3.connect(f"file:{path.resolve()}?mode=ro", uri=True)
+    try:
+        if con.execute("pragma integrity_check").fetchone()[0] != "ok": raise ValueError("bars database failed integrity check")
+        tables = {row[0] for row in con.execute("select name from sqlite_master where type='table'")}
+        if "bars" not in tables or not tables <= {"bars", "market_events", "sqlite_sequence"}:
+            raise ValueError("bars database has invalid tables")
+        if not {row[1] for row in con.execute("pragma table_info(bars)")} >= {"symbol","tf","ts","o","h","l","c","v"}:
+            raise ValueError("bars table has an invalid schema")
+    finally: con.close()
 
 
 def main(argv=None) -> int:
@@ -51,6 +64,8 @@ def main(argv=None) -> int:
         p.error("--bars-db must be a readable copied bars.sqlite3")
     if any(part.lower() in {"paper", "live", "order", "orders", "state.sqlite3", "paper_state.sqlite3"} for part in args.bars_db.resolve().parts):
         p.error("paper/live/order/state paths are forbidden")
+    try: validate_bars_db(args.bars_db)
+    except (OSError, sqlite3.Error, ValueError) as error: p.error(str(error))
     if args.steps <= 0:
         p.error("--steps must be positive")
     if args.window <= 0 or args.horizon <= 0 or args.batch_size <= 0 or args.learning_rate <= 0 or not 0 < args.ema_decay < 1:
