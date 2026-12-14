@@ -9,6 +9,7 @@ def validate(data_dir,strict=False):
  for name in ("train","valid","test"):
   p=d/f"{name}.jsonl"; mp=d/f"{name}.metadata.jsonl"; rows[name]=[]; metas[name]=[]
   if not p.exists(): errors.append(f"missing {p}"); continue
+  if p.stat().st_size == 0: errors.append(f"empty {p}")
   if not mp.exists(): errors.append(f"missing {mp}")
   for n,line in enumerate(p.open(),1):
    try:

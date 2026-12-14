@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA = "trading-mlx.jepa-labels.v1"
-LATENT_SCHEMA = "neural-jepa-v1"
+LATENT_SCHEMAS = {"neural-jepa-v1", "neural-jepa-capability-v1"}
 SYSTEM = "You are a disciplined BTC perpetuals trading assistant. Output structured JSON with action, size_pct, stop_loss_pct, take_profit_pct, and rationale."
 KEYS = ("action", "size_pct", "stop_loss_pct", "take_profit_pct", "rationale")
 # Keep provenance fields such as `shared_order_engine` valid; reject concrete
@@ -71,7 +71,7 @@ def integrate(latent_input: str | Path, label_input: str | Path, output_dir: str
     for line, r in records(latent_input):
         try:
             if not isinstance(r, dict) or forbidden(r): raise ValueError("paper_or_live_field")
-            if r.get("schema_version") != LATENT_SCHEMA: raise ValueError("invalid_latent_schema")
+            if r.get("schema_version") not in LATENT_SCHEMAS: raise ValueError("invalid_latent_schema")
             if "split" not in r or r["split"] not in {"train", "valid", "test"}: raise ValueError("invalid_split")
             if not isinstance(r.get("latent_vector"), list) or not r["latent_vector"]: raise ValueError("invalid_latent_vector")
             if any(isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(float(x)) for x in r["latent_vector"]): raise ValueError("invalid_latent_vector")
@@ -112,7 +112,7 @@ def integrate(latent_input: str | Path, label_input: str | Path, output_dir: str
         part = [x for x in rows if x[2] == split]
         (out / f"{split}.jsonl").write_text("".join(json.dumps(x[3], ensure_ascii=False) + "\n" for x in part))
         (out / f"{split}.metadata.jsonl").write_text("".join(json.dumps(x[4], ensure_ascii=False) + "\n" for x in part))
-    manifest = {"schema": SCHEMA, "latent_schema": LATENT_SCHEMA, "counts": {s: sum(x[2] == s for x in rows) for s in ("train", "valid", "test")}, "rejections": rejected, "explicit_labels_only": True, "aggregate_metrics_not_used": True}
+    manifest = {"schema": SCHEMA, "latent_schemas": sorted(LATENT_SCHEMAS), "counts": {s: sum(x[2] == s for x in rows) for s in ("train", "valid", "test")}, "rejections": rejected, "explicit_labels_only": True, "aggregate_metrics_not_used": True}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     return manifest
 
