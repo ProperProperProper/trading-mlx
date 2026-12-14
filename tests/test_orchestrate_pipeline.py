@@ -130,7 +130,7 @@ def test_auto_explicit_copied_inputs_execute_without_neural_or_bot_workspace(tmp
         "label": {"action": "HOLD"},
     }) + "\n")
     refinements = tmp_path / "copied" / "refinements.json"
-    refinements.write_text("[]\n")
+    refinements.write_text(json.dumps({"candidate_id":"auto","profit":1.0,"max_drawdown":0.1,"attribution":{"source":"fixture"},"strategy_spec_hash":"sha256:auto","provenance":{"completed_candles_only":True,"next_candle_execution":True,"source_report_hash":"sha256:report","candle_data_hash":"sha256:bars"},"reward_metadata":{"objective":"profit_minus_lambda_max_drawdown","lambda":1.0,"profit":1.0,"max_drawdown":0.1,"reward":0.9}}))
     latents = tmp_path / "copied" / "latents.jsonl"
     latents.write_text("{}\n")
 
@@ -198,3 +198,24 @@ def test_legacy_exporter_paths_are_rejected(tmp_path):
         assert "disabled legacy exporter" in str(exc)
     else:
         raise AssertionError("legacy exporter path was accepted")
+
+
+def test_orchestrator_rejects_malformed_refinements(tmp_path):
+    labels = tmp_path / "labels.jsonl"
+    labels.write_text(json.dumps({"schema_version":"bybit-trading-mlx-decision-v1","decision_ts":1,"label":{"action":"HOLD"}}) + "\n")
+    refinements = tmp_path / "refinements.json"
+    refinements.write_text('{"not":"a candidate"}')
+    try:
+        op.validate_standalone_labels(labels, refinements)
+    except ValueError as exc:
+        assert "invalid standalone refinements" in str(exc)
+    else:
+        raise AssertionError("malformed refinements were accepted")
+
+
+def test_file_lock_reclaims_dead_owner(tmp_path):
+    lock_path = tmp_path / "pipeline.lock"
+    lock_path.write_text(json.dumps({"pid":99999999,"created_at":0}) + "\n")
+    with op.FileLock(lock_path):
+        assert json.loads(lock_path.read_text())["pid"]
+    assert not lock_path.exists()
