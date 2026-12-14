@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a deterministic, point-in-time JEPA dataset for offline MLX-LM training."""
 from __future__ import annotations
-import argparse, hashlib, json, random
+import argparse, hashlib, json, random, math
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,10 +21,20 @@ def load_jsonl(path):
                 try: yield n,json.loads(line)
                 except json.JSONDecodeError as e: raise ValueError(f"{path}:{n}: invalid JSON: {e}") from e
 def epoch(value:Any)->float:
-    if isinstance(value,(int,float)) and not isinstance(value,bool): return float(value)
+    if isinstance(value,(int,float)) and not isinstance(value,bool):
+        result=float(value)
+        if not math.isfinite(result): raise ValueError(f"non-finite timestamp rejected: {value}")
+        return result
+    if isinstance(value,str):
+        try:
+            result=float(value.strip())
+            if math.isfinite(result): return result
+        except ValueError: pass
     d=datetime.fromisoformat(str(value).replace("Z","+00:00"))
     if d.tzinfo is None: raise ValueError(f"naive timestamp rejected: {value}")
-    return d.timestamp()
+    result=d.timestamp()
+    if not math.isfinite(result): raise ValueError(f"non-finite timestamp rejected: {value}")
+    return result
 def iso(t): return datetime.fromtimestamp(t,timezone.utc).isoformat().replace("+00:00","Z")
 def sha(path): return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def canonical(v): return json.dumps(v,sort_keys=True,separators=(",",":"),ensure_ascii=False)

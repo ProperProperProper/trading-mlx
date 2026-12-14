@@ -13,7 +13,7 @@ def fixture(tmp_path):
     report = tmp_path / "report.json"; report.write_text("{}")
     latents = tmp_path / "latents.jsonl"; latents.write_text("{}\n")
     (tmp_path / "input.jsonl").write_text(json.dumps({"schema_version":"bybit-trading-mlx-decision-v1","decision_ts":1,"label":{"action":"HOLD"}})+"\n")
-    (tmp_path / "ref.json").write_text("[]")
+    (tmp_path / "ref.json").write_text(json.dumps({"candidate_id":"fixture","profit":1.0,"max_drawdown":0.1,"attribution":{"source":"fixture"},"strategy_spec_hash":"sha256:fixture","provenance":{"completed_candles_only":True,"next_candle_execution":True,"source_report_hash":"sha256:report","candle_data_hash":"sha256:bars"},"reward_metadata":{"objective":"profit_minus_lambda_max_drawdown","lambda":1.0,"profit":1.0,"max_drawdown":0.1,"reward":0.9}}))
     return bars, report, latents
 
 

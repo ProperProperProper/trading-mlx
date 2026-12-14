@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 from mlx_tools import resolve_executable
+from ingest_offline_labels import validate_refinements
 
 ROOT = Path(__file__).resolve().parents[1]
 OFFLINE_SCRIPTS = {
@@ -105,9 +106,10 @@ def validate_standalone_labels(path: Path, refinements: Path) -> None:
         seen.add(key)
         count += 1
     if not count: raise ValueError(f"standalone labels file is empty: {path}")
-    value = json.loads(refinements.read_text())
-    if not isinstance(value, (dict, list)):
-        raise ValueError(f"invalid standalone refinements file: {refinements}")
+    try:
+        validate_refinements(refinements)
+    except (OSError, ValueError, json.JSONDecodeError) as error:
+        raise ValueError(f"invalid standalone refinements file: {refinements}: {error}") from error
 def automatic_inputs(args: argparse.Namespace) -> None:
     if not getattr(args, "auto", False):
         return
@@ -186,9 +188,22 @@ class FileLock:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         try:
             self.fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(self.fd, f"pid={os.getpid()}\n".encode())
+            os.write(self.fd, json.dumps({"pid": os.getpid(), "created_at": time.time()}).encode() + b"\n")
         except FileExistsError as exc:
-            raise RuntimeError(f"pipeline lock exists: {self.path}") from exc
+            owner = None
+            try:
+                owner = json.loads(self.path.read_text(encoding="utf-8")).get("pid")
+            except (OSError, json.JSONDecodeError, AttributeError):
+                pass
+            if isinstance(owner, int) and owner > 0:
+                try:
+                    os.kill(owner, 0)
+                except ProcessLookupError:
+                    self.path.unlink(missing_ok=True)
+                    return self.__enter__()
+                except PermissionError:
+                    pass
+            raise RuntimeError(f"pipeline lock exists: {self.path}" + (f" (owner pid {owner})" if owner else "")) from exc
         return self
 
     def __exit__(self, *_args):

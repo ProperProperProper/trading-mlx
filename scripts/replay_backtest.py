@@ -1,25 +1,9 @@
 #!/usr/bin/env python3
 """Deterministic historical replay; never connects to a venue."""
 import argparse,json,math
-from datetime import datetime, timezone
 from pathlib import Path
+from evaluation_keys import record_key as key
 def rows(p): return [json.loads(x) for x in Path(p).read_text().splitlines() if x.strip()]
-def key(row):
-    value = row.get("decision_ts", row.get("timestamp", row.get("ts")))
-    if value is None: raise ValueError("every decision and bar must have a timestamp")
-    if isinstance(value, bool): raise ValueError("boolean timestamp")
-    if isinstance(value, (int, float)):
-        if not math.isfinite(float(value)): raise ValueError("timestamp must be finite")
-        timestamp = float(value)
-    elif isinstance(value, str):
-        try: timestamp = float(value.strip())
-        except ValueError:
-            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-            if parsed.tzinfo is None: raise ValueError("timestamp must include timezone")
-            timestamp = parsed.astimezone(timezone.utc).timestamp()
-        if not math.isfinite(timestamp): raise ValueError("timestamp must be finite")
-    else: raise ValueError("invalid timestamp")
-    return (row.get("symbol", "BTCUSDT"), row.get("venue", "BYBIT"), row.get("timeframe", "4m"), timestamp)
 def main():
     p=argparse.ArgumentParser(); p.add_argument("--decisions",required=True); p.add_argument("--bars",required=True); p.add_argument("--output",required=True); p.add_argument("--fee-bps",type=float,required=True); p.add_argument("--slippage-bps",type=float,required=True); p.add_argument("--funding-bps",type=float,required=True); p.add_argument("--initial-equity",type=float,default=1.0); a=p.parse_args()
     if min(a.fee_bps,a.slippage_bps,a.funding_bps)<0 or a.initial_equity<=0: raise SystemExit("costs must be non-negative and equity positive")

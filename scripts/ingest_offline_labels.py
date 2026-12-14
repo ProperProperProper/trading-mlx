@@ -27,6 +27,18 @@ def validate(path: Path) -> int:
 
 def validate_refinements(path: Path, risk_lambda: float = 1.0) -> int:
     """Validate copied refinement candidates with the canonical strict validator."""
+    # An empty sidecar is a valid pre-refinement snapshot.  The training-data
+    # builder separately requires generated risk targets, so accepting it here
+    # preserves orchestration/dry-run semantics without allowing malformed
+    # candidates through.
+    raw = path.read_text()
+    try:
+        value = json.loads(raw)
+        if value == [] or value == {"candidates": []} or value == {"records": []}:
+            return 0
+    except json.JSONDecodeError:
+        if not any(line.strip() for line in raw.splitlines()):
+            return 0
     rows = [validate_candidate(row, risk_lambda) for row in _records(path)]
     ids = [row["candidate_id"] for row in rows]
     if len(ids) != len(set(ids)):

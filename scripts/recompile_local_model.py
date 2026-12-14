@@ -88,14 +88,22 @@ def main(argv=None):
         if args.export_gguf is not None:
             cmd = [str(args.export_gguf.with_name(f".{args.export_gguf.name}.staging")) if arg == str(args.export_gguf) else arg for arg in cmd]
         staged_commands.append(cmd)
-    for command in staged_commands: subprocess.run(command, check=True, env=child_env)
-    if not staged.exists() or (staged.is_file() and staged.stat().st_size == 0):
-        raise RuntimeError("fuser did not create a non-empty fused model")
-    os.replace(staged, args.output)
-    if args.export_gguf is not None:
-        gguf_staged = args.export_gguf.with_name(f".{args.export_gguf.name}.staging")
-        if not gguf_staged.is_file() or gguf_staged.stat().st_size == 0: raise RuntimeError("fuser did not create a non-empty GGUF")
-        os.replace(gguf_staged, args.export_gguf)
+    gguf_staged = args.export_gguf.with_name(f".{args.export_gguf.name}.staging") if args.export_gguf is not None else None
+    try:
+        for command in staged_commands: subprocess.run(command, check=True, env=child_env)
+        if not staged.exists() or (staged.is_file() and staged.stat().st_size == 0):
+            raise RuntimeError("fuser did not create a non-empty fused model")
+        if gguf_staged is not None and (not gguf_staged.is_file() or gguf_staged.stat().st_size == 0):
+            raise RuntimeError("fuser did not create a non-empty GGUF")
+        os.replace(staged, args.output)
+        if gguf_staged is not None:
+            os.replace(gguf_staged, args.export_gguf)
+    except BaseException:
+        for temporary in (staged, gguf_staged):
+            if temporary is not None:
+                try: temporary.unlink()
+                except FileNotFoundError: pass
+        raise
     payload = {
         "schema": "trading-mlx.recompilation.v1", "mode": "execute",
         "base_model": {"path": str(args.model), "sha256": None if is_huggingface_reference(args.model) else digest(args.model)},

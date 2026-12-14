@@ -2,8 +2,8 @@
 """Offline contract evaluator for unified JEPA/Qwen capability outputs."""
 from __future__ import annotations
 import argparse, hashlib, json, math
-from datetime import datetime
 from pathlib import Path
+from evaluation_keys import record_key as canonical_key
 
 def digest(path): return "sha256:" + hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def rows(path):
@@ -19,19 +19,7 @@ def rows(path):
 def key(row):
     if any(row.get(field) in (None, "") for field in ("symbol", "venue", "timeframe")):
         raise ValueError("keyed records require symbol, venue, and timeframe")
-    value = row.get("decision_ts", row.get("decision_at"))
-    if value is None:
-        raise ValueError("record missing decision timestamp")
-    if isinstance(value, bool):
-        raise ValueError("invalid decision timestamp")
-    if isinstance(value, (int, float)):
-        value = float(value)
-        if not math.isfinite(value): raise ValueError("invalid decision timestamp")
-    else:
-        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        if parsed.tzinfo is None: raise ValueError("timestamp must include timezone")
-        value = parsed.timestamp()
-    return (row.get("symbol", "BTCUSDT"), row.get("venue", "BYBIT"), row.get("timeframe", "4m"), value)
+    return canonical_key(row)
 
 def decision(row):
     value = row
