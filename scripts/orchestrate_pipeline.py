@@ -127,7 +127,8 @@ def build_stages(args: argparse.Namespace) -> list[Stage]:
     stages = []
     if auto:
         mlx_python = Path(os.environ.get("MLX_PYTHON", "/Users/local.local/.local/share/uv/tools/mlx-lm/bin/python"))
-        mlx_python = safe_input(mlx_python, "MLX Python")
+        if not mlx_python.is_file() or any(term in str(mlx_python).lower() for term in FORBIDDEN):
+            raise ValueError(f"MLX Python does not exist or is unsafe: {mlx_python}")
         stages.append(Stage("neural_jepa", [str(mlx_python), str(scripts["neural"]), "--bars-db", str(bars), "--output-dir", str(neural_output), "--window", "32", "--horizon", "3", "--steps", "1000", "--seed", "42"], [bars, scripts["neural"]], [latents, neural_output / "manifest.json"]))
     stages.extend([
         Stage("labels", [str(scripts["labels"]), str(bars), str(report), str(labels)], [bars, report, scripts["labels"]], [labels, Path(str(labels) + ".refinements.json")]),
