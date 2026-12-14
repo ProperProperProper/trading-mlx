@@ -75,18 +75,18 @@ def validate_bars_snapshot(path: Path) -> None:
 def automatic_inputs(args: argparse.Namespace) -> None:
     if not getattr(args, "auto", False):
         return
-    source_value = os.environ.get("TRADING_MLX_BARS_DB")
-    report_value = os.environ.get("TRADING_MLX_REPORT")
+    source_value = getattr(args, "bars_snapshot", None) or os.environ.get("TRADING_MLX_BARS_DB")
+    report_value = getattr(args, "report", None) or os.environ.get("TRADING_MLX_REPORT")
     if not source_value or not report_value:
         raise ValueError("standalone automatic mode requires TRADING_MLX_BARS_DB and TRADING_MLX_REPORT copied offline inputs")
-    source = Path(source_value)
-    report_path = Path(report_value).resolve()
+    source = safe_input(Path(source_value), "standalone bars snapshot")
+    report_path = safe_input(Path(report_value), "standalone report")
     label_source = getattr(args, "label_source", None) or os.environ.get("TRADING_MLX_LABELS")
     refinements_source = getattr(args, "refinements_source", None) or os.environ.get("TRADING_MLX_REFINEMENTS")
     if not label_source or not refinements_source:
         raise ValueError("standalone automatic mode requires TRADING_MLX_LABELS and TRADING_MLX_REFINEMENTS copied offline inputs")
-    args.label_source = label_source
-    args.refinements_source = refinements_source
+    args.label_source = str(safe_input(Path(label_source), "standalone labels"))
+    args.refinements_source = str(safe_input(Path(refinements_source), "standalone refinements"))
     source = source.resolve()
     if source.name != "bars.sqlite3" or any(term in str(source).lower() for term in FORBIDDEN):
         raise ValueError(f"automatic mode requires a safe copied bars.sqlite3 source: {source}")
@@ -189,7 +189,7 @@ def build_stages(args: argparse.Namespace) -> list[Stage]:
             raise ValueError(f"MLX Python does not exist or is unsafe: {mlx_python}")
         stages.append(Stage("neural_jepa", [str(mlx_python), str(scripts["neural"]), "--bars-db", str(bars), "--output-dir", str(neural_output), "--window", "32", "--horizon", "3", "--steps", "1000", "--seed", "42"], [bars, scripts["neural"]], [latents, neural_output / "manifest.json"]))
     stages.extend([
-        Stage("labels", [str(scripts["labels"]), "--source", str(args.label_source if auto else getattr(args, "label_source", labels)), "--output", str(labels), "--refinements-source", str(args.refinements_source if auto else getattr(args, "refinements_source", Path(str(labels) + ".refinements.json")))], [Path(args.label_source) if auto else Path(getattr(args, "label_source", scripts["labels"])), Path(args.refinements_source) if auto else Path(getattr(args, "refinements_source", scripts["labels"])), scripts["labels"]], [labels, Path(str(labels) + ".refinements.json")]),
+        Stage("labels", [str(scripts["labels"]), "--source", str(args.label_source if auto else (getattr(args, "label_source", None) or labels)), "--output", str(labels), "--refinements-source", str(args.refinements_source if auto else (getattr(args, "refinements_source", None) or Path(str(labels) + ".refinements.json")))], [Path(args.label_source) if auto else Path(getattr(args, "label_source", None) or scripts["labels"]), Path(args.refinements_source) if auto else Path(getattr(args, "refinements_source", None) or scripts["labels"]), scripts["labels"]], [labels, Path(str(labels) + ".refinements.json")]),
         Stage("prepare", [str(scripts["prepare"]), "--bars-snapshot", str(bars), "--report", str(report), "--labels", str(labels), "--latents", str(latents), "--output-dir", str(output)], [bars, report, labels, latents, scripts["prepare"]], data),
         Stage("validate", [sys.executable, str(scripts["validate"]), "--data-dir", str(output), "--strict"], data + [scripts["validate"]], []),
     ])

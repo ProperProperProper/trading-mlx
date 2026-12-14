@@ -23,7 +23,7 @@ done
 if [[ -z "$REFINEMENTS" ]]; then REFINEMENTS="${LABELS}.refinements.json"; fi
 [[ -r "$REFINEMENTS" ]] || { echo "refined profitable-candidate artifact is required before training: $REFINEMENTS" >&2; exit 2; }
 RISK_TARGETS="$(mktemp -d)/risk-targets.jsonl"
-trap 'rm -f "$LABELS" "$RISK_TARGETS"' EXIT
+trap 'rm -f "$RISK_TARGETS"' EXIT
 "$PYTHON" "$ROOT/scripts/prepare_risk_targets.py" --input "$REFINEMENTS" --output "$RISK_TARGETS" >/dev/null
 "$PYTHON" - "$ROOT" "$LATENTS" "$LABELS" "$OUT" "$BARS" "$DRY" <<'PY'
 import hashlib,json,sqlite3,subprocess,sys,tempfile
