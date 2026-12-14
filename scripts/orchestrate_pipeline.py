@@ -63,7 +63,9 @@ def validate_bars_snapshot(path: Path) -> None:
             raise ValueError("bars database failed SQLite integrity check")
         tables = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         allowed = {"bars", "market_events", "sqlite_sequence"}
-        if "bars" not in tables or not tables <= allowed:
+        if "bars" not in tables:
+            raise ValueError(f"bars database is missing required bars table: {path}")
+        if not tables <= allowed:
             raise ValueError(f"bars database has unexpected tables: {sorted(tables - allowed)}")
         columns = {row[1] for row in con.execute("PRAGMA table_info(bars)")}
         required = {"symbol", "tf", "ts", "o", "h", "l", "c", "v"}
@@ -72,6 +74,18 @@ def validate_bars_snapshot(path: Path) -> None:
     finally:
         con.close()
 
+def validate_standalone_labels(path: Path, refinements: Path) -> None:
+    count = 0
+    for line in path.read_text().splitlines():
+        if not line.strip(): continue
+        row = json.loads(line)
+        if not isinstance(row, dict) or row.get("schema_version") != "bybit-trading-mlx-decision-v1" or not isinstance(row.get("label"), dict):
+            raise ValueError(f"invalid standalone labels file: {path}")
+        count += 1
+    if not count: raise ValueError(f"standalone labels file is empty: {path}")
+    value = json.loads(refinements.read_text())
+    if not isinstance(value, (dict, list)):
+        raise ValueError(f"invalid standalone refinements file: {refinements}")
 def automatic_inputs(args: argparse.Namespace) -> None:
     if not getattr(args, "auto", False):
         return
@@ -87,6 +101,7 @@ def automatic_inputs(args: argparse.Namespace) -> None:
         raise ValueError("standalone automatic mode requires TRADING_MLX_LABELS and TRADING_MLX_REFINEMENTS copied offline inputs")
     args.label_source = str(safe_input(Path(label_source), "standalone labels"))
     args.refinements_source = str(safe_input(Path(refinements_source), "standalone refinements"))
+    validate_standalone_labels(Path(args.label_source), Path(args.refinements_source))
     source = source.resolve()
     if source.name != "bars.sqlite3" or any(term in str(source).lower() for term in FORBIDDEN):
         raise ValueError(f"automatic mode requires a safe copied bars.sqlite3 source: {source}")
