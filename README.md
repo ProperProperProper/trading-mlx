@@ -157,8 +157,9 @@ in explicitly:
 Run the same command separately for the 0.5B model and adapter when ready.
 The Python gate validates one model, one adapter, and one distinct output per
 invocation. Dataset and Neural JEPA gates must be completed separately before
-this step; the current script does not create a recompilation manifest or
-hash fused outputs. This phase is implemented but intentionally not run.
+this step. With `--execute`, it writes a deterministic recompilation manifest
+containing input/output hashes, versions, options, and exact commands. This
+phase is implemented but intentionally not run.
 
 The native Python gate may invoke the installed MLX-LM fusion primitive;
 do not replace it with a new shell wrapper or Bash implementation.

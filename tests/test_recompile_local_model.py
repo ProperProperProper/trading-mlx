@@ -20,6 +20,13 @@ def test_dry_run_and_optional_flags(tmp_path):
     result = run(model, adapter, output, "--dequantize", "--export-gguf", str(tmp_path / "gguf"))
     assert result.returncode == 0 and "--dequantize" in result.stdout and "--export-gguf" in result.stdout and "--gguf-path" in result.stdout
     assert "--execute" in result.stdout and not output.exists()
+    assert not (tmp_path / "recompilation-manifest.json").exists()
+
+def test_huggingface_model_reference_is_allowed_in_dry_run(tmp_path):
+    _, adapter, _ = fixture(tmp_path)
+    result = run(Path("mlx-community/Qwen2.5-Coder-7B-Instruct-4bit"), adapter, tmp_path / "fused")
+    assert result.returncode == 0
+    assert "mlx-community/Qwen2.5-Coder-7B-Instruct-4bit" in result.stdout
 
 def test_rejects_forbidden_and_missing_paths(tmp_path):
     model, adapter, output = fixture(tmp_path); bad = tmp_path / "paper_runtime_model"; bad.mkdir()
@@ -36,3 +43,19 @@ def test_execute_is_explicit_and_checks_binary(tmp_path):
     assert "Offline command:" in result.stdout
     assert result.returncode == 2 and "missing executable" in result.stderr
     assert not output.exists()
+
+def test_execute_writes_deterministic_manifest_with_hashes(tmp_path):
+    model, adapter, output = fixture(tmp_path)
+    fuser = tmp_path / "fake-fuser"
+    fuser.write_text("#!/bin/sh\nmkdir -p \"$6\"\nprintf fused > \"$6/weights.safetensors\"\n")
+    fuser.chmod(0o755)
+    dataset = tmp_path / "data"; dataset.mkdir(); (dataset / "manifest.json").write_text("data")
+    jepa = tmp_path / "jepa"; jepa.mkdir(); (jepa / "manifest.json").write_text("jepa")
+    env = os.environ.copy(); env["MLX_FUSE_BIN"] = str(fuser)
+    result = subprocess.run([sys.executable, str(SCRIPT), "--model", str(model), "--adapter", str(adapter), "--output", str(output), "--dataset", str(dataset), "--jepa", str(jepa), "--execute"], env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    manifest = json.loads((tmp_path / "recompilation-manifest.json").read_text())
+    assert manifest["mode"] == "execute"
+    assert manifest["dataset"]["sha256"].startswith("sha256:")
+    assert manifest["jepa"]["sha256"].startswith("sha256:")
+    assert manifest["outputs"]["fused_model"]["sha256"].startswith("sha256:")

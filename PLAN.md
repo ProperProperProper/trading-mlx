@@ -395,10 +395,11 @@ custom-7b-trading/  (or custom-0.5b-trading/)
 ```
 
 The current script validates the base model path, adapter configuration,
-distinct output path, forbidden runtime paths, and optional GGUF path. It does
-not currently validate dataset/JEPA hashes or write a recompilation manifest;
-those are future provenance-hardening work. Each fused directory must contain
-valid MLX configuration and weight artifacts before Phase 5 begins.
+distinct output path, forbidden runtime paths, and optional GGUF path. With
+`--execute`, it records dataset/JEPA hashes when those optional provenance
+inputs are supplied and writes a deterministic recompilation manifest. Each
+fused directory must contain valid MLX configuration and weight artifacts
+before Phase 5 begins.
 
 Gate status: `BLOCKED` until the final dataset/test split is frozen and all
 prior gates pass; `PASS` after each approved native fusion completes and its
