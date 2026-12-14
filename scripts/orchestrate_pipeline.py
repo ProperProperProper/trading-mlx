@@ -185,7 +185,8 @@ def run_pipeline(args: argparse.Namespace, runner: Callable[..., Any] = subproce
     stages = build_stages(args)
     state_file = state_path(Path(args.state))
     state = load_state(state_file)
-    state["config"] = {"bars_snapshot": str(Path(args.bars_snapshot).resolve()), "report": str(Path(args.report).resolve()), "latents": str(Path(args.latents).resolve()), "output_dir": str(Path(args.output_dir).resolve()), "train": bool(args.train)}
+    effective_latents = ROOT / "artifacts/auto-neural-jepa/latents.jsonl" if getattr(args, "auto", False) else Path(args.latents)
+    state["config"] = {"bars_snapshot": str(Path(args.bars_snapshot).resolve()), "report": str(Path(args.report).resolve()), "latents": str(effective_latents.resolve()), "output_dir": str(Path(args.output_dir).resolve()), "train": bool(args.train)}
     state["stages"] = state.get("stages", {})
     watching = bool(getattr(args, "watch", False))
     state.update({"status": "running" if args.execute else "dry-run", "last_run": time.time(), "next_action": "waiting_for_next_watch_interval" if watching else "manual_restart", "errors": []})
