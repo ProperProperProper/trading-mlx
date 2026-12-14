@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,10 @@ def _file_status(path: Path) -> dict[str, Any]:
 
 def _orchestrator_state(root: Path, state_path: Path | None) -> tuple[dict[str, Any], Path | None]:
     candidates = [state_path] if state_path else [root / "orchestrator-state.json", root / "artifacts/orchestrator-state.json", root / "state/orchestrator.json", root / ".orchestrator/state.json"]
+    if state_path is not None:
+        state_path = state_path.resolve()
+        if state_path != root and root not in state_path.parents:
+            raise ValueError("state path escapes dashboard root")
     for path in candidates:
         if path is not None and path.is_file():
             raw = _json(path) or {}
@@ -81,7 +86,7 @@ def make_handler(root: Path, bars_db: Path | None = None, state_path: Path | Non
                 body = json.dumps({"artifacts": artifact_inventory(root)}, sort_keys=True).encode()
                 self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
             elif self.path == "/api/bars" and bars_db is not None:
-                body = json.dumps(bars_metadata(bars_db), sort_keys=True).encode()
+                body = json.dumps(bars_metadata(bars_db, root), sort_keys=True).encode()
                 self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
             elif self.path in ("/", "/index.html"):
                 body = HTML.encode(); self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
