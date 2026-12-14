@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -54,3 +55,39 @@ def test_forbidden_snapshot_is_rejected(tmp_path):
         assert "forbidden" in str(exc)
     else:
         raise AssertionError("forbidden snapshot accepted")
+
+
+def test_orchestrator_scope_excludes_downstream_manual_stages():
+    source = (Path(__file__).parents[1] / "scripts" / "orchestrate_pipeline.py").read_text()
+    assert "evaluate_generated_outputs.py" not in source
+    assert "recompile_local_model.py" not in source
+    assert "dashboard.py" not in source
+
+
+def test_documentation_matches_implemented_orchestrator_scope():
+    root = Path(__file__).parents[1]
+    readme = (root / "README.md").read_text()
+    plan = (root / "PLAN.md").read_text()
+    for document in (readme, plan):
+        assert "separate" in document.lower()
+        assert "Generated-output evaluation" in document or "generated-output evaluation" in document
+        assert "recompilation" in document.lower()
+        assert "dashboard" in document.lower()
+    assert "Resume state is stored" in readme
+    assert "Resume state is stored" in plan
+
+
+def test_failed_stage_persists_failed_global_state(tmp_path, monkeypatch):
+    bars, report, latents = fixture(tmp_path)
+    scripts = {}
+    for name in op.OFFLINE_SCRIPTS:
+        path = tmp_path / f"{name}.script"; path.write_text("x"); scripts[name] = path
+    monkeypatch.setattr(op, "OFFLINE_SCRIPTS", scripts)
+    args = type("Args", (), {"bars_snapshot": str(bars), "report": str(report), "latents": str(latents), "labels": str(tmp_path / "labels.jsonl"), "output_dir": str(tmp_path / "data"), "state": str(tmp_path / "state.json"), "train": False, "execute": True, "retries": 0, "retry_delay": 0.0})()
+    def fail(*_args, **_kwargs): raise subprocess.CalledProcessError(1, ["fixture"])
+    try: op.run_pipeline(args, runner=fail)
+    except RuntimeError: pass
+    else: raise AssertionError("failed stage did not raise")
+    state = json.loads(Path(args.state).read_text())
+    assert state["status"] == "failed"
+    assert state["next_action"] == "review_failed_stage"

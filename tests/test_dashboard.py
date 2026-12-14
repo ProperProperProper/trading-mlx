@@ -49,3 +49,12 @@ def test_custom_state_path_is_supported(tmp_path):
     status = collect_status(tmp_path, state)
     assert status["orchestrator"]["status"] == "running"
     assert status["orchestrator"]["current_stage"] == "export"
+
+
+def test_dashboard_discovers_evaluation_manifests_under_artifacts(tmp_path):
+    evaluation = tmp_path / "artifacts" / "evaluation-run"
+    evaluation.mkdir(parents=True)
+    (evaluation / "manifest.json").write_text(json.dumps({"kind": "offline_evaluation"}))
+    status = collect_status(tmp_path)
+    assert status["evaluation"]["status"] == "available"
+    assert status["evaluation"]["manifests"][0]["exists"] is True

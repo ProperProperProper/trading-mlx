@@ -204,6 +204,7 @@ def run_pipeline(args: argparse.Namespace, runner: Callable[..., Any] = subproce
                     time.sleep(args.retry_delay)
         else:
             record["status"] = "failed"
+            state.update({"status": "failed", "errors": [f"stage {stage.name} failed: {last_error}"], "next_action": "review_failed_stage"})
             save_state(state_file, state)
             raise RuntimeError(f"stage {stage.name} failed: {last_error}")
     if args.execute:

@@ -38,7 +38,11 @@ def collect_status(root: str | Path, state_path: str | Path | None = None) -> di
     data = _json(root / "data/manifest.json")
     jepa_dirs = sorted((root / "artifacts").glob("neural-jepa-*/manifest.json"))
     refinements = sorted(root.glob("**/*.refinements.json"))
-    evaluation_dirs = sorted((root / "evaluation").glob("manifest.json"))
+    evaluation_dirs = []
+    for candidate in sorted(set((root / "evaluation").glob("manifest.json")) | set((root / "artifacts").glob("**/manifest.json"))):
+        manifest = _json(candidate)
+        if manifest and manifest.get("kind", "").endswith("evaluation"):
+            evaluation_dirs.append(candidate)
     recompilation = root / "recompilation-manifest.json"
     adapters = {name: _file_status(root / name / "adapter_config.json") for name in ("adapters-7b-trading", "adapters-0.5b-trading")}
     orchestrator, _ = _orchestrator_state(root, Path(state_path).resolve() if state_path else None)
@@ -60,7 +64,7 @@ HTML = """<!doctype html><html><head><meta charset=utf-8><title>trading-mlx dash
 <style>body{font:16px system-ui;background:#10141c;color:#e8edf5;max-width:1100px;margin:2rem auto;padding:0 1rem}h1{margin-bottom:.2rem}.sub{color:#9aa7ba}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem;margin-top:1.5rem}.card{background:#192231;border:1px solid #2b3a50;border-radius:10px;padding:1rem}.ok{color:#70e0a0}.muted{color:#9aa7ba}pre{white-space:pre-wrap;font-size:.8rem;color:#b7c4d8}</style></head>
 <body><h1>trading-mlx</h1><div class=sub>Offline, read-only pipeline status · refreshes every 5 seconds</div><div id=app>Loading…</div>
 <script>const labels={jepa:'JEPA',training:'Training dataset',refinement:'Strategy refinement',evaluation:'Evaluation',recompilation:'Recompilation',orchestrator:'Orchestrator'};
-function card(k,v){let s=v.status||'unknown';let detail=v.manifest||v.artifacts||v.manifests||'';return `<section class=card><h2>${labels[k]||k}</h2><div class=${s==='ready'||s==='dataset-ready'||s==='available'||s==='complete'?'ok':'muted'}>${s}</div><pre>${JSON.stringify(detail,null,2)}</pre></section>`}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c])}function card(k,v){let s=v.status||'unknown';let detail=v.manifest||v.artifacts||v.manifests||v;return `<section class=card><h2>${esc(labels[k]||k)}</h2><div class=${s==='ready'||s==='dataset-ready'||s==='available'||s==='complete'?'ok':'muted'}>${esc(s)}</div><pre>${esc(JSON.stringify(detail,null,2))}</pre></section>`}
 async function load(){let d=await fetch('/api/status').then(r=>r.json());app.innerHTML='<div class=grid>'+Object.keys(labels).map(k=>card(k,d[k])).join('')+'</div><p class=muted>Last refresh: '+new Date().toLocaleTimeString()+'</p>'}load();setInterval(load,5000)</script></body></html>"""
 
 
