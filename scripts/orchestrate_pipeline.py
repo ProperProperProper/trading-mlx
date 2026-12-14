@@ -202,7 +202,7 @@ def already_complete(stage: Stage, record: dict[str, Any]) -> bool:
         elif not path.is_file() or path.stat().st_size == 0:
             return False
     recorded = record.get("outputs")
-    if recorded and recorded != output_hashes(stage.outputs):
+    if not isinstance(recorded, dict) or recorded != output_hashes(stage.outputs):
         return False
     return True
 
@@ -244,7 +244,11 @@ def run_pipeline(args: argparse.Namespace, runner: Callable[..., Any] = subproce
                 for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
                     offline_env.pop(key, None)
                 runner(stage.command, cwd=ROOT, check=True, env=offline_env)
-                record.update({"status": "completed", "outputs": output_hashes(stage.outputs), "completed_at": time.time()})
+                produced = output_hashes(stage.outputs)
+                expected = {str(path) for path in stage.outputs}
+                if expected != set(produced):
+                    raise RuntimeError(f"stage {stage.name} did not produce all declared outputs")
+                record.update({"status": "completed", "outputs": produced, "completed_at": time.time()})
                 state["current_stage"] = None
                 save_state(state_file, state)
                 break
