@@ -51,6 +51,36 @@ def keyed(values, label):
         if item in result: raise ValueError(f"duplicate {label} key")
         result[item] = value
     return result
+
+def action_of(row):
+    if isinstance(row.get("label"), dict):
+        return row["label"].get("action")
+    try:
+        return decision(row)["action"]
+    except ValueError:
+        return row.get("action")
+
+def capability_metrics(values, labels, canonical):
+    pairs = [(values[k], labels[k], canonical[k]) for k in labels]
+    valid = [(out, lab, jepa) for out, lab, jepa in pairs if action_of(lab) in {"LONG", "SHORT", "HOLD"}]
+    actions = [action_of(out) for out, _, _ in valid]
+    target = [action_of(lab) for _, lab, _ in valid]
+    jepa_actions = [action_of(jepa) for _, _, jepa in valid]
+    sizes = [decision(out)["size_pct"] if set(out) >= {"action", "size_pct", "stop_loss_pct", "take_profit_pct", "rationale"} else 0.0 for out, _, _ in valid]
+    target_sizes = [lab.get("label", lab).get("size_pct", 0) if isinstance(lab.get("label", lab), dict) else 0 for _, lab, _ in valid]
+    outcomes = []
+    for _, lab, _ in valid:
+        outcome = lab.get("trade_outcome", lab.get("outcome"))
+        if isinstance(outcome, dict): outcome = outcome.get("net_pnl", outcome.get("pnl"))
+        if isinstance(outcome, (int, float)) and math.isfinite(outcome): outcomes.append(float(outcome))
+    return {
+        "records": len(pairs), "scored_records": len(valid),
+        "action_accuracy": sum(a == b for a, b in zip(actions, target)) / len(valid) if valid else 0.0,
+        "canonical_jepa_agreement": sum(a == b for a, b in zip(actions, jepa_actions)) / len(valid) if valid else 0.0,
+        "mean_absolute_size_error": sum(abs(a-b) for a,b in zip(sizes, target_sizes)) / len(valid) if valid else 0.0,
+        "profitable_outcome_records": sum(x > 0 for x in outcomes),
+        "profitable_outcome_coverage": sum(x > 0 for x in outcomes) / len(outcomes) if outcomes else 0.0,
+    }
 def evaluate(model_output, baseline_output, refined_output, canonical_jepa, strategy_labels, metadata, artifact_dir):
     paths=[Path(x) for x in (model_output,baseline_output,refined_output,canonical_jepa,strategy_labels,metadata)]
     if any(not p.is_file() for p in paths): raise ValueError("all capability inputs must be readable files")
@@ -72,10 +102,13 @@ def evaluate(model_output, baseline_output, refined_output, canonical_jepa, stra
         for name, values in output_maps.items():
             if set(values) != set(sources): raise ValueError(f"{name} output keys do not match capability inputs")
             for value in values.values(): decision(value)
-    manifest={"schema":"trading-mlx.capability-evaluation.v1","offline_only":True,"training":False,"records":len(model),"inputs":{str(p):digest(p) for p in paths},"comparisons":{"model_vs_baseline":len(model),"model_vs_refined":len(model)}}
+    canonical_map = keyed(canonical, "canonical JEPA") if any("decision_ts" in item or "decision_at" in item for item in canonical) else {index: item for index, item in enumerate(canonical)}
+    metrics = {name: capability_metrics(values, sources, canonical_map) for name, values in output_maps.items()}
+    metrics["comparison"] = {name: {"action_accuracy_delta_vs_baseline": values["action_accuracy"] - metrics["baseline"]["action_accuracy"], "canonical_agreement_delta_vs_baseline": values["canonical_jepa_agreement"] - metrics["baseline"]["canonical_jepa_agreement"]} for name, values in metrics.items() if name in {"model", "refined"}}
+    manifest={"schema":"trading-mlx.capability-evaluation.v1","offline_only":True,"training":False,"records":len(model),"inputs":{str(p):digest(p) for p in paths},"comparisons":{"model_vs_baseline":len(model),"model_vs_refined":len(model)},"metrics":metrics}
     out=Path(artifact_dir); out.mkdir(parents=True,exist_ok=True)
-    (out/"capability_metrics.json").write_text(json.dumps({"records":len(model),"valid":True},indent=2,sort_keys=True)+"\n")
-    (out/"capability_comparison.json").write_text(json.dumps(manifest["comparisons"],indent=2,sort_keys=True)+"\n")
+    (out/"capability_metrics.json").write_text(json.dumps({"records":len(model),"valid":True,"models":metrics},indent=2,sort_keys=True)+"\n")
+    (out/"capability_comparison.json").write_text(json.dumps({**manifest["comparisons"], **metrics["comparison"]},indent=2,sort_keys=True)+"\n")
     (out/"manifest.json").write_text(json.dumps(manifest,indent=2,sort_keys=True)+"\n")
     return manifest
 def main(argv=None):

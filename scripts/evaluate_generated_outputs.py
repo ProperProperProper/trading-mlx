@@ -76,6 +76,33 @@ def parse_decision(value: Any, source: str = "output") -> dict[str, Any]:
         raise ValueError(f"{source}: HOLD must have zero size")
     return value
 
+def row_key(value: dict[str, Any]) -> tuple:
+    timestamp = value.get("decision_ts", value.get("decision_at", value.get("timestamp", value.get("ts"))))
+    if timestamp is None:
+        raise ValueError("keyed evaluation requires decision_ts/decision_at/timestamp/ts")
+    return (value.get("symbol"), value.get("venue"), value.get("timeframe"), str(timestamp))
+
+def align_decisions(raw: list[dict[str, Any]], bars: list[dict[str, Any]], name: str) -> list[dict[str, Any]]:
+    raw_keyed = any(any(field in row for field in ("decision_ts", "decision_at", "timestamp", "ts")) for row in raw)
+    bar_keyed = any(any(field in row for field in ("decision_ts", "decision_at", "timestamp", "ts")) for row in bars)
+    if raw_keyed != bar_keyed:
+        raise ValueError(f"{name}/bars timestamp metadata mismatch")
+    if not raw_keyed:
+        return [parse_decision(row, f"{name}:{i + 1}") for i, row in enumerate(raw)]
+    bar_map = {}
+    for row in bars:
+        key = row_key(row)
+        if key in bar_map: raise ValueError("duplicate bar evaluation key")
+        bar_map[key] = row
+    decision_map = {}
+    for i, row in enumerate(raw, 1):
+        key = row_key(row)
+        if key in decision_map: raise ValueError(f"duplicate {name} evaluation key")
+        decision_map[key] = parse_decision(row, f"{name}:{i}")
+    if set(decision_map) != set(bar_map):
+        raise ValueError(f"{name}/bars evaluation keys do not match")
+    return [decision_map[row_key(row)] for row in bars]
+
 
 def metrics(trades: list[dict[str, Any]], equity: list[float], initial: float, annualization: float) -> dict[str, Any]:
     returns = [trade["net_return"] for trade in trades]
@@ -145,10 +172,13 @@ def main(argv: list[str] | None = None) -> int:
     bar_rows = read_jsonl(args.bars)
     reject_forbidden(bar_rows, "bars")
     decisions = {}
+    raw_decisions = {}
     for name, path in (("baseline", args.baseline), ("refined", args.refined), ("model", args.model)):
         raw = read_jsonl(path)
         reject_forbidden(raw, name)
-        decisions[name] = [parse_decision(row, f"{path}:{i + 1}") for i, row in enumerate(raw)]
+        raw_decisions[name] = raw
+    for name, raw in raw_decisions.items():
+        decisions[name] = align_decisions(raw, bar_rows, name)
     counts = {name: len(rows) for name, rows in decisions.items()}
     if len(set(counts.values()) | {len(bar_rows)}) != 1:
         raise SystemExit(f"all outputs and bars must have equal rows: {counts} bars={len(bar_rows)}")
