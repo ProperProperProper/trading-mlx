@@ -144,7 +144,9 @@ def build_stages(args: argparse.Namespace) -> list[Stage]:
         Stage("validate", [sys.executable, str(scripts["validate"]), "--data-dir", str(output), "--strict"], data + [scripts["validate"]], []),
     ])
     if args.train:
-        stages.append(Stage("train", [str(scripts["train"]), "--execute"], data + [scripts["train"]], [ROOT / "adapters-7b-trading", ROOT / "adapters-0.5b-trading"]))
+        train_command = [str(scripts["train"]), "--execute"] + (["--small-only"] if getattr(args, "small_only", False) else [])
+        train_outputs = [ROOT / "adapters-0.5b-trading"] if getattr(args, "small_only", False) else [ROOT / "adapters-7b-trading", ROOT / "adapters-0.5b-trading"]
+        stages.append(Stage("train", train_command, data + [scripts["train"]], train_outputs))
     capability_inputs = [getattr(args, name, None) for name in ("model_output", "baseline_output", "refined_output", "canonical_jepa", "strategy_labels", "metadata")]
     if all(capability_inputs):
         capability = safe_input(scripts["capability"], "offline script capability")
@@ -248,6 +250,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--retries", type=int, default=2)
     parser.add_argument("--retry-delay", type=float, default=1.0)
     parser.add_argument("--train", action="store_true", help="include opt-in offline MLX training stage")
+    parser.add_argument("--small-only", action="store_true", help="train and test only the 0.5B local model")
     parser.add_argument("--execute", action="store_true", help="execute existing offline stages; dry-run is default")
     parser.add_argument("--watch", action="store_true", help="repeat execution after each interval; requires --execute")
     parser.add_argument("--interval", type=float, default=300.0, help="seconds between watch cycles")
