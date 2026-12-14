@@ -80,17 +80,23 @@ async function load(){try{let d=await fetch('/api/status').then(r=>r.json()),o=d
 
 def make_handler(root: Path, bars_db: Path | None = None, state_path: Path | None = None):
     class Handler(BaseHTTPRequestHandler):
+        def _json(self, producer):
+            try:
+                value = producer()
+                status = 200
+            except (OSError, ValueError, json.JSONDecodeError, sqlite3.Error) as error:
+                value = {"error": str(error)}
+                status = 400
+            body = json.dumps(value, sort_keys=True).encode()
+            self.send_response(status); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
         def do_GET(self):
             request_path = self.path.split("?", 1)[0]
             if request_path == "/api/status":
-                body = json.dumps(collect_status(root, state_path), sort_keys=True).encode()
-                self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+                self._json(lambda: collect_status(root, state_path))
             elif request_path == "/api/artifacts":
-                body = json.dumps({"artifacts": artifact_inventory(root)}, sort_keys=True).encode()
-                self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+                self._json(lambda: {"artifacts": artifact_inventory(root)})
             elif request_path == "/api/bars" and bars_db is not None:
-                body = json.dumps(bars_metadata(bars_db, root), sort_keys=True).encode()
-                self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+                self._json(lambda: bars_metadata(bars_db, root))
             elif request_path in ("/", "/index.html"):
                 body = HTML.encode(); self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
             else: self.send_error(404)
