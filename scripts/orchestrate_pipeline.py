@@ -190,6 +190,15 @@ def build_stages(args: argparse.Namespace) -> list[Stage]:
     neural_output = ROOT / "artifacts/auto-neural-jepa"
     auto = bool(getattr(args, "auto", False))
     if auto:
+        validate_bars_snapshot(bars)
+    if not auto:
+        provided_labels = getattr(args, "label_source", None)
+        provided_refinements = getattr(args, "refinements_source", None)
+        if provided_labels and provided_refinements:
+            label_source = safe_input(Path(provided_labels), "standalone labels")
+            refinement_source = safe_input(Path(provided_refinements), "standalone refinements")
+            validate_standalone_labels(label_source, refinement_source)
+    if auto:
         latents = neural_output / "latents.jsonl"
     else:
         latents = safe_input(latents_path, "neural latents")
@@ -204,7 +213,7 @@ def build_stages(args: argparse.Namespace) -> list[Stage]:
             raise ValueError(f"MLX Python does not exist or is unsafe: {mlx_python}")
         stages.append(Stage("neural_jepa", [str(mlx_python), str(scripts["neural"]), "--bars-db", str(bars), "--output-dir", str(neural_output), "--window", "32", "--horizon", "3", "--steps", "1000", "--seed", "42"], [bars, scripts["neural"]], [latents, neural_output / "manifest.json"]))
     stages.extend([
-        Stage("labels", [str(scripts["labels"]), "--source", str(args.label_source if auto else (getattr(args, "label_source", None) or labels)), "--output", str(labels), "--refinements-source", str(args.refinements_source if auto else (getattr(args, "refinements_source", None) or Path(str(labels) + ".refinements.json")))], [Path(args.label_source) if auto else Path(getattr(args, "label_source", None) or scripts["labels"]), Path(args.refinements_source) if auto else Path(getattr(args, "refinements_source", None) or scripts["labels"]), scripts["labels"]], [labels, Path(str(labels) + ".refinements.json")]),
+        Stage("labels", [str(scripts["labels"]), "--source", str(args.label_source if auto else (getattr(args, "label_source", None) or scripts["labels"])), "--output", str(labels), "--refinements-source", str(args.refinements_source if auto else (getattr(args, "refinements_source", None) or scripts["labels"]))], [Path(args.label_source) if auto else (Path(getattr(args, "label_source")) if getattr(args, "label_source", None) else scripts["labels"]), Path(args.refinements_source) if auto else (Path(getattr(args, "refinements_source")) if getattr(args, "refinements_source", None) else scripts["labels"]), scripts["labels"]], [labels, Path(str(labels) + ".refinements.json")]),
         Stage("prepare", [str(scripts["prepare"]), "--bars-snapshot", str(bars), "--report", str(report), "--labels", str(labels), "--latents", str(latents), "--output-dir", str(output)], [bars, report, labels, latents, scripts["prepare"]], data),
         Stage("validate", [sys.executable, str(scripts["validate"]), "--data-dir", str(output), "--strict"], data + [scripts["validate"]], []),
     ])
