@@ -81,6 +81,8 @@ def parse_decision(value: Any, source: str = "output") -> dict[str, Any]:
     return value
 
 def row_key(value: dict[str, Any]) -> tuple:
+    if any(value.get(field) in (None, "") for field in ("symbol", "venue", "timeframe")):
+        raise ValueError("keyed evaluation requires symbol, venue, and timeframe")
     timestamp = value.get("decision_ts", value.get("decision_at", value.get("timestamp", value.get("ts"))))
     if timestamp is None:
         raise ValueError("keyed evaluation requires decision_ts/decision_at/timestamp/ts")
@@ -217,7 +219,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--initial-equity", type=float, default=1.0)
     parser.add_argument("--sharpe-annualization", type=float, default=1.0)
     args = parser.parse_args(argv)
-    if min(args.fee_bps, args.slippage_bps, args.funding_bps) < 0 or args.initial_equity <= 0 or args.sharpe_annualization <= 0:
+    numeric_args = (args.fee_bps, args.slippage_bps, args.funding_bps, args.initial_equity, args.sharpe_annualization)
+    if any(not math.isfinite(value) for value in numeric_args) or min(args.fee_bps, args.slippage_bps, args.funding_bps) < 0 or args.initial_equity <= 0 or args.sharpe_annualization <= 0:
         raise SystemExit("costs, initial equity, and Sharpe annualization must be positive/non-negative")
     bar_rows = read_jsonl(args.bars)
     reject_forbidden(bar_rows, "bars")

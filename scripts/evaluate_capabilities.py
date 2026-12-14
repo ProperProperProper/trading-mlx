@@ -17,6 +17,8 @@ def rows(path):
     return values
 
 def key(row):
+    if any(row.get(field) in (None, "") for field in ("symbol", "venue", "timeframe")):
+        raise ValueError("keyed records require symbol, venue, and timeframe")
     value = row.get("decision_ts", row.get("decision_at"))
     if value is None:
         raise ValueError("record missing decision timestamp")
@@ -127,6 +129,8 @@ def evaluate(model_output, baseline_output, refined_output, canonical_jepa, stra
         sources = {index: item for index, item in enumerate(labels)}
         output_maps = {name: {index: item for index, item in enumerate(values)} for name, values in (("model", model), ("baseline", baseline), ("refined", refined))}
     else:
+        for value in model + baseline + refined:
+            decision(value)
         sources = keyed(labels, "strategy label")
         output_maps = {name: keyed(values, name + " output") for name, values in (("model", model), ("baseline", baseline), ("refined", refined))}
         for name, values in (("canonical JEPA", canonical), ("metadata", metadata)):
