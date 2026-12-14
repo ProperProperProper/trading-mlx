@@ -1,21 +1,21 @@
 # trading-mlx
 
-`trading-mlx` is an offline research pipeline that turns the BYBIT BTC Unified Grid Trader's historical strategy behavior into a JEPA-informed MLX model that can be tested without placing trades.
+`trading-mlx` is an offline Apple-Silicon workspace for training, refining, evaluating, and recompiling local trading models. It turns the BYBIT BTC Unified Grid Trader's historical strategy behavior into JEPA-informed MLX model artifacts that can be retrained locally without placing trades.
 
 ## Purpose
 
-The project is designed to answer one question: given a causal market state and the trader's historical strategy behavior, can a model learn profitable decisions while identifying and reducing unnecessary drawdown?
+The project exists to turn causal market states and historical strategy behavior into improved local model artifacts. Its objective is to learn profitable decisions while identifying and reducing unnecessary drawdown.
 
 It achieves this by combining four layers:
 
 1. The published BYBIT trader supplies the canonical causal JEPA features and deterministic strategy replay.
 2. A learned Neural JEPA compresses completed-candle history into predictive latent representations using an EMA target encoder.
 3. Offline strategy refinement investigates whether drawdown comes from entries, exits, or grid/exposure construction, then scores profitable lower-drawdown variants.
-4. MLX-LM fine-tunes Qwen models on point-in-time JEPA states and explicit per-decision strategy labels, followed by chronological held-out evaluation.
+4. MLX-LM fine-tunes local Qwen models on point-in-time JEPA states and explicit per-decision strategy labels, evaluates them chronologically, and produces local artifacts for recompilation.
 
 The model is never trained directly from aggregate rankings or summary statistics. Every training decision must have an explicit action, causal timestamp, strategy provenance, and replayable label.
 
-This repository is research infrastructure. It does not place orders, connect to an exchange, paper-trade, or deploy a trading model.
+This repository trains and recompiles local model artifacts only. It does not place orders, connect to an exchange, paper-trade, or deploy a trading model.
 
 ## Related repository
 
@@ -53,7 +53,7 @@ scripts/replay_backtest.py             Offline decision replay
 tests/                                 Pipeline and contract tests
 ```
 
-Generated datasets, Neural JEPA checkpoints, adapters, databases, and caches are ignored by Git and must be regenerated from an approved local snapshot.
+Generated datasets, Neural JEPA checkpoints, adapters, compiled model files, databases, and caches are ignored by Git and must be regenerated locally from an approved snapshot.
 
 ## Requirements
 
@@ -112,7 +112,7 @@ Review commands first with `./scripts/train_models.sh`. Execute only after the d
 ./scripts/train_models.sh --execute
 ```
 
-The launcher trains the 7B target and 0.5B draft with deterministic LoRA settings and a 1,024-token cap chosen to cover observed examples without truncation, then runs held-out evaluation. All work is offline.
+The launcher trains the local 7B target and 0.5B draft with deterministic LoRA settings and a 1,024-token cap chosen to cover observed examples without truncation, then runs held-out evaluation. The resulting local adapters can be merged/recompiled using installed MLX tooling. All work is offline.
 
 ## Risk refinement semantics
 
