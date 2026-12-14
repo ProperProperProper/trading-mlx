@@ -50,6 +50,7 @@ scripts/validate_dataset.py            Schema and leakage validation
 scripts/train_models.sh                MLX-LM 7B/0.5B LoRA commands
 scripts/recompile_local_model.py       Native Python local recompilation gate
 scripts/evaluate_model.py              Held-out model evaluation
+scripts/evaluate_generated_outputs.py  Offline generated-output replay metrics
 scripts/replay_backtest.py             Offline decision replay
 tests/                                 Pipeline and contract tests
 ```
@@ -118,6 +119,12 @@ Review commands first with `./scripts/train_models.sh`. Execute only after the d
 ```
 
 The launcher trains the local 7B target and 0.5B draft with deterministic LoRA settings and a 1,024-token cap chosen to cover observed examples without truncation, then runs MLX-LM's held-out loss test. Full parsed-output evaluation is a separate offline step. The resulting local adapters can be merged/recompiled using installed MLX tooling. All work is offline.
+
+After generating baseline, refined, and model JSONL decisions, run the full
+offline comparison with `scripts/evaluate_generated_outputs.py`. It validates
+the strict decision schema and reports total return, max drawdown, Sharpe,
+win rate, profit factor, trade count, exposure, equity curves, and baseline
+comparisons under identical fees, slippage, and funding assumptions.
 
 ## Local model recompilation
 
@@ -217,7 +224,12 @@ pipeline.
 
 ## Risk refinement semantics
 
-JEPA refinement is intended to diagnose whether drawdown comes from entry timing/filtering, exit behavior, or grid/exposure construction. Variants must be compared on identical data and costs. An improvement is valid only when it preserves positive profit while reducing max drawdown.
+JEPA refinement diagnoses whether drawdown comes from entry timing/filtering,
+exit behavior, or grid/exposure construction. The BYBIT refinement engine now
+supports deterministic causal counterfactual attribution and up to five total
+exit families, including the mandatory EMA safety exit. Variants are compared
+on identical data and costs. An improvement is valid only when it preserves
+positive profit while reducing max drawdown.
 
 Risk-target preparation records:
 
@@ -225,7 +237,10 @@ Risk-target preparation records:
 reward = profit - lambda * max_drawdown
 ```
 
-It preserves all candidates as metadata and does not train a model itself. Multi-exit search and custom constrained strategy generation are roadmap work; any such candidate must pass the same causal replay, profit, drawdown, and robustness checks before entering training data.
+It preserves all candidates as metadata and does not train a model itself.
+Custom constrained strategy generation remains roadmap work; any such
+candidate must pass the same causal replay, profit, drawdown, and robustness
+checks before entering training data.
 
 ## Tests
 
