@@ -76,11 +76,16 @@ def validate_bars_snapshot(path: Path) -> None:
 
 def validate_standalone_labels(path: Path, refinements: Path) -> None:
     count = 0
+    seen = set()
     for line in path.read_text().splitlines():
         if not line.strip(): continue
         row = json.loads(line)
-        if not isinstance(row, dict) or row.get("schema_version") != "bybit-trading-mlx-decision-v1" or not isinstance(row.get("label"), dict):
+        if not isinstance(row, dict) or row.get("schema_version") != "bybit-trading-mlx-decision-v1" or not isinstance(row.get("decision_ts"), (int, float)) or isinstance(row.get("decision_ts"), bool) or not isinstance(row.get("label"), dict):
             raise ValueError(f"invalid standalone labels file: {path}")
+        if row["label"].get("action") not in {"LONG", "SHORT", "HOLD"}:
+            raise ValueError(f"invalid standalone label action: {path}")
+        if row["decision_ts"] in seen: raise ValueError(f"duplicate standalone label decision timestamp: {path}")
+        seen.add(row["decision_ts"])
         count += 1
     if not count: raise ValueError(f"standalone labels file is empty: {path}")
     value = json.loads(refinements.read_text())
@@ -194,10 +199,14 @@ def build_stages(args: argparse.Namespace) -> list[Stage]:
     if not auto:
         provided_labels = getattr(args, "label_source", None)
         provided_refinements = getattr(args, "refinements_source", None)
+        if bool(provided_labels) != bool(provided_refinements):
+            raise ValueError("--label-source and --refinements-source must be supplied together")
         if provided_labels and provided_refinements:
             label_source = safe_input(Path(provided_labels), "standalone labels")
             refinement_source = safe_input(Path(provided_refinements), "standalone refinements")
             validate_standalone_labels(label_source, refinement_source)
+            if label_source.resolve() == Path(args.labels).resolve():
+                raise ValueError("label source and label output must be different files")
     if auto:
         latents = safe_input(Path(args.latents), "standalone latents") if getattr(args, "latents", None) else neural_output / "latents.jsonl"
     else:

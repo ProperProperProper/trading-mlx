@@ -3,8 +3,15 @@ set -euo pipefail
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 CARGO_NET_OFFLINE=true
 unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; DATA="${DATA_DIR:-$ROOT/data}"
-SMALL_ONLY=0; [[ "${2:-}" == "--small-only" || "${1:-}" == "--small-only" ]] && SMALL_ONLY=1
-EXECUTE=0; [[ "${1:-}" == "--execute" || "${2:-}" == "--execute" ]] && EXECUTE=1
+SMALL_ONLY=0; EXECUTE=0
+for arg in "$@"; do
+  case "$arg" in
+    --small-only) SMALL_ONLY=1 ;;
+    --execute) EXECUTE=1 ;;
+    --help) echo "usage: $0 [--execute] [--small-only]"; exit 0 ;;
+    *) echo "unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
 if [[ "$EXECUTE" != 1 ]]; then
   echo "Training disabled by default. Use --execute only after reviewing commands."
   [[ "$SMALL_ONLY" == 0 ]] && echo "/Users/local.local/.local/bin/mlx_lm.lora --model mlx-community/Qwen2.5-Coder-7B-Instruct-4bit --train --data $DATA --iters 600 --batch-size 1 --grad-accumulation-steps 4 --fine-tune-type lora --num-layers 8 --learning-rate 1e-5 --val-batches 25 --steps-per-eval 100 --max-seq-length 1024 --adapter-path $ROOT/adapters-7b-trading --seed 42"
