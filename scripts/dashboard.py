@@ -25,6 +25,8 @@ def _file_status(path: Path) -> dict[str, Any]:
 
 def _orchestrator_state(root: Path, state_path: Path | None) -> tuple[dict[str, Any], Path | None]:
     candidates = [state_path] if state_path else [root / "orchestrator-state.json", root / "artifacts/orchestrator-state.json", root / "state/orchestrator.json", root / ".orchestrator/state.json"]
+    candidates = [path if path is None else path.resolve() for path in candidates]
+    candidates = [path for path in candidates if path is None or path == root or root in path.parents]
     if state_path is not None:
         state_path = state_path.resolve()
         if state_path != root and root not in state_path.parents:
@@ -79,13 +81,14 @@ async function load(){try{let d=await fetch('/api/status').then(r=>r.json()),o=d
 def make_handler(root: Path, bars_db: Path | None = None, state_path: Path | None = None):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            if self.path == "/api/status":
+            request_path = self.path.split("?", 1)[0]
+            if request_path == "/api/status":
                 body = json.dumps(collect_status(root, state_path), sort_keys=True).encode()
                 self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
-            elif self.path == "/api/artifacts":
+            elif request_path == "/api/artifacts":
                 body = json.dumps({"artifacts": artifact_inventory(root)}, sort_keys=True).encode()
                 self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
-            elif self.path == "/api/bars" and bars_db is not None:
+            elif request_path == "/api/bars" and bars_db is not None:
                 body = json.dumps(bars_metadata(bars_db, root), sort_keys=True).encode()
                 self.send_response(200); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
             elif self.path in ("/", "/index.html"):
