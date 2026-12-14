@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse, json, math, shutil
 from pathlib import Path
 
+from ingest_custom_refinement import _records, validate_candidate
+
 def validate(path: Path) -> int:
     count = 0
     for line_no, line in enumerate(path.read_text().splitlines(), 1):
@@ -22,6 +24,15 @@ def validate(path: Path) -> int:
     if not count: raise ValueError("offline label file is empty")
     return count
 
+
+def validate_refinements(path: Path, risk_lambda: float = 1.0) -> int:
+    """Validate copied refinement candidates with the canonical strict validator."""
+    rows = [validate_candidate(row, risk_lambda) for row in _records(path)]
+    ids = [row["candidate_id"] for row in rows]
+    if len(ids) != len(set(ids)):
+        raise ValueError("duplicate candidate_id")
+    return len(rows)
+
 def main(argv=None):
     p=argparse.ArgumentParser(); p.add_argument("--source", required=True, type=Path); p.add_argument("--output", required=True, type=Path); p.add_argument("--refinements-source", type=Path); a=p.parse_args(argv)
     if not a.source.is_file(): p.error(f"label source does not exist: {a.source}")
@@ -31,10 +42,8 @@ def main(argv=None):
     if a.refinements_source:
         if not a.refinements_source.is_file(): p.error(f"refinement source does not exist: {a.refinements_source}")
         try:
-            refinement = json.loads(a.refinements_source.read_text())
+            validate_refinements(a.refinements_source)
         except (OSError, ValueError, json.JSONDecodeError) as exc: p.error(f"invalid refinement source: {exc}")
-        if not isinstance(refinement, (list, dict)):
-            p.error("refinement source must be a JSON object or array")
         shutil.copyfile(a.refinements_source, Path(str(a.output) + ".refinements.json"))
     print(json.dumps({"records": count, "source": str(a.source), "output": str(a.output), "offline_only": True}))
     return 0

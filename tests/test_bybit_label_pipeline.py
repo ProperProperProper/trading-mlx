@@ -16,7 +16,15 @@ def label(t):
 def run(tmp, labels, latents, *extra):
     lp, xp = tmp/"labels.jsonl", tmp/"latents.jsonl"
     write(lp, labels); write(xp, latents)
-    write(tmp/"labels.jsonl.refinements.json", [{"candidate_id":"fixture","profit":1.0,"max_drawdown":2.0}])
+    write(tmp/"labels.jsonl.refinements.json", [{
+        "candidate_id": "fixture", "profit": 3.0, "max_drawdown": 1.0,
+        "strategy_spec_hash": "sha256:strategy",
+        "attribution": {"entry": "custom", "exit": "custom"},
+        "provenance": {"completed_candles_only": True, "next_candle_execution": True,
+                        "source_report_hash": "sha256:report", "candle_data_hash": "fnv1a64:candles"},
+        "reward_metadata": {"objective": "profit_minus_lambda_max_drawdown", "lambda": 1.0,
+                            "profit": 3.0, "max_drawdown": 1.0, "reward": 2.0},
+    }])
     return subprocess.run([str(PREP),"--labels",str(lp),"--latents",str(xp),"--output-dir",str(tmp/"out"),"--skip-export",*extra],capture_output=True,text=True)
 
 def test_dry_run_and_strict_join(tmp_path):
