@@ -18,6 +18,7 @@ def test_deterministic_fixture_inference_writes_manifest(tmp_path):
     out=tmp_path/"outputs.jsonl"; m=infer(model,inputs,out,str(generator))
     assert m["temperature"] == 0 and json.loads(out.read_text())["raw_output"].startswith('{"action"')
     assert json.loads((tmp_path/"inference-manifest.json").read_text())["offline_only"] is True
+    assert not list(tmp_path.glob(".*.staging*"))
 
 def test_inference_refuses_existing_output(tmp_path):
     model=tmp_path/"model"; model.mkdir(); inputs=tmp_path/"inputs"; inputs.write_text(json.dumps({"prompt":"x"})+"\n")

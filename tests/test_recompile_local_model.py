@@ -59,3 +59,4 @@ def test_execute_writes_deterministic_manifest_with_hashes(tmp_path):
     assert manifest["dataset"]["sha256"].startswith("sha256:")
     assert manifest["jepa"]["sha256"].startswith("sha256:")
     assert manifest["outputs"]["fused_model"]["sha256"].startswith("sha256:")
+    assert not list(tmp_path.glob(".*.staging*"))
