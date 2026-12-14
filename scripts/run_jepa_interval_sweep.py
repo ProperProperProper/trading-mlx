@@ -14,7 +14,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-from neural_jepa.pipeline import parse_timeframe
+def parse_timeframe(value: str) -> int:
+    text = str(value).strip().lower()
+    if not text.endswith("m") or not text[:-1].isdigit() or not 1 <= int(text[:-1]) <= 35:
+        raise argparse.ArgumentTypeError("timeframe must be Nm where N is 1..35")
+    return int(text[:-1])
 
 
 def file_hash(path: Path) -> str:
@@ -30,6 +34,9 @@ def main(argv=None) -> int:
     p.add_argument("--bars-db", required=True, type=Path)
     p.add_argument("--output-root", required=True, type=Path)
     p.add_argument("--steps", type=int, default=1000)
+    p.add_argument("--window", type=int, default=32)
+    p.add_argument("--horizon", type=int, default=3)
+    p.add_argument("--seed", type=int, default=42)
     p.add_argument("--start", type=parse_timeframe, default=1)
     p.add_argument("--end", type=parse_timeframe, default=35)
     args = p.parse_args(argv)
@@ -47,16 +54,25 @@ def main(argv=None) -> int:
         timeframe = f"{minutes}m"
         output = args.output_root / timeframe
         manifest = output / "manifest.json"
+        required = (manifest, output / "neural_jepa.safetensors", output / "neural_jepa.safetensors.json", output / "latents.jsonl")
         if manifest.is_file():
             try:
                 existing = json.loads(manifest.read_text())
-                if existing.get("source_sha256") == source_hash and existing.get("timeframe") == timeframe:
+                config = existing.get("config", {})
+                if (all(path.is_file() and path.stat().st_size > 0 for path in required)
+                        and existing.get("source_sha256") == source_hash
+                        and existing.get("timeframe") == timeframe
+                        and config.get("steps") == args.steps
+                        and config.get("window") == args.window
+                        and config.get("horizon") == args.horizon
+                        and config.get("seed") == args.seed):
                     continue
             except (OSError, json.JSONDecodeError):
                 pass
         command = [sys.executable, str(script), "--bars-db", str(args.bars_db),
                    "--output-dir", str(output), "--timeframe", timeframe,
-                   "--steps", str(args.steps)]
+                   "--steps", str(args.steps), "--window", str(args.window),
+                   "--horizon", str(args.horizon), "--seed", str(args.seed)]
         subprocess.run(command, check=True)
     return 0
 
