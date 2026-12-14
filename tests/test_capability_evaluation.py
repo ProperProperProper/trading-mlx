@@ -1,12 +1,23 @@
 import json, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1]/"scripts"))
-from evaluate_capabilities import evaluate
+from evaluate_capabilities import drawdown_attribution, evaluate
+
+def test_capability_attribution_requires_explicit_outcomes():
+    assert drawdown_attribution([{"action": "HOLD"}])["supported"] is False
+    result = drawdown_attribution([
+        {"trade_outcome": {"drawdown_attribution": {"entry": 2.0, "exit": 1.0}}},
+        {"outcome": {"drawdown_attribution": {"entry": 1.0, "exit": 2.0}}},
+    ])
+    assert result["supported"] is True
+    assert result["entry"]["total"] == 3.0
+    assert result["exit"]["share"] == 0.5
 
 def test_capability_evaluation_is_offline_and_hashed(tmp_path):
     paths=[]
     for i in range(6):
-        p=tmp_path/f"input{i}.jsonl"; p.write_text(json.dumps({"action":"HOLD"})+"\n"); paths.append(p)
+        value = {"action":"HOLD", "size_pct":0, "stop_loss_pct":1, "take_profit_pct":2, "rationale":"offline"}
+        p=tmp_path/f"input{i}.jsonl"; p.write_text(json.dumps(value)+"\n"); paths.append(p)
     out=tmp_path/"evaluation"; m=evaluate(*paths,out)
     assert m["offline_only"] is True and m["records"] == 1
     assert (out/"capability_metrics.json").is_file()
@@ -26,7 +37,24 @@ def test_capability_evaluation_joins_numeric_and_iso_timestamps(tmp_path):
     paths = []
     for i, values in enumerate(([decision], [decision], [decision], [keyed], [label], [keyed])):
         path = tmp_path / f"input{i}.jsonl"; path.write_text(json.dumps(values[0]) + "\n"); paths.append(path)
-    assert evaluate(*paths, tmp_path / "out")["records"] == 1
+    manifest = evaluate(*paths, tmp_path / "out")
+    assert manifest["records"] == 1 and manifest["keyed_records"] is True
+
+
+def test_capability_metrics_compare_canonical_action_and_metadata_outcome(tmp_path):
+    key = {"decision_ts": 1, "symbol": "BTCUSDT", "venue": "BYBIT", "timeframe": "4m"}
+    output = dict(key, action="LONG", size_pct=10, stop_loss_pct=1, take_profit_pct=2, rationale="offline")
+    labels = dict(key, label={"action": "LONG", "size_pct": 10})
+    canonical = dict(key, canonical_action="LONG")
+    metadata = dict(key, trade_outcome={"net_pnl": 2.0})
+    paths = []
+    for index, value in enumerate((output, output, output, canonical, labels, metadata)):
+        path = tmp_path / f"metric{index}.jsonl"; path.write_text(json.dumps(value) + "\n"); paths.append(path)
+    evaluate(*paths, tmp_path / "out")
+    metrics = json.loads((tmp_path / "out" / "capability_metrics.json").read_text())["models"]["model"]
+    assert metrics["action_accuracy"] == 1.0
+    assert metrics["canonical_jepa_agreement"] == 1.0
+    assert metrics["profitable_outcome_records"] == 1
 
 def test_capability_evaluation_rejects_invalid_decision(tmp_path):
     value = {"decision_ts": 1, "action": "HOLD", "size_pct": 5, "stop_loss_pct": 1, "take_profit_pct": 2, "rationale": "bad"}

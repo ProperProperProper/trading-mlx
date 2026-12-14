@@ -1,10 +1,13 @@
 import json
 import subprocess
 import sys
+import math
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
 SCRIPT = ROOT / "scripts" / "evaluate_generated_outputs.py"
+sys.path.insert(0, str(ROOT / "scripts"))
+from evaluate_generated_outputs import drawdown_attribution
 
 
 def write(path, rows):
@@ -51,3 +54,24 @@ def test_zero_loss_profit_factor_is_reported_as_inf(tmp_path):
     assert result.returncode == 0, result.stderr
     metrics = json.loads((tmp_path / "evaluation" / "metrics.json").read_text())
     assert metrics["model"]["profit_factor"] == "inf"
+
+def test_drawdown_attribution_reports_explicit_entry_exit_components():
+    result = drawdown_attribution([
+        {"drawdown_attribution": {"entry": 0.10, "exit": 0.30}},
+        {"drawdown_attribution": {"entry": 0.20, "exit": 0.10}},
+    ])
+    assert result["supported"] is True
+    assert math.isclose(result["entry"]["total"], 0.30)
+    assert math.isclose(result["exit"]["total"], 0.40)
+
+def test_drawdown_attribution_is_unsupported_without_explicit_components():
+    assert drawdown_attribution([{"net_return": -0.1}])["supported"] is False
+
+def test_replay_metrics_include_entry_exit_attribution(tmp_path):
+    bars = [{"entry": 100, "exit": 90, "drawdown_attribution": {"entry": 0.25, "exit": 0.75}}]
+    result = run(tmp_path, [decision("LONG")], [decision("LONG")], [decision("LONG")], bars)
+    assert result.returncode == 0, result.stderr
+    metrics = json.loads((tmp_path / "evaluation" / "metrics.json").read_text())
+    attribution = metrics["model"]["drawdown_attribution"]
+    assert attribution["supported"] is True
+    assert attribution["entry"]["share"] == 0.25

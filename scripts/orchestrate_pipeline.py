@@ -191,7 +191,12 @@ def run_pipeline(args: argparse.Namespace, runner: Callable[..., Any] = subproce
     state_file = state_path(Path(args.state))
     state = load_state(state_file)
     effective_latents = ROOT / "artifacts/auto-neural-jepa/latents.jsonl" if getattr(args, "auto", False) else Path(args.latents)
-    state["config"] = {"bars_snapshot": str(Path(args.bars_snapshot).resolve()), "report": str(Path(args.report).resolve()), "latents": str(effective_latents.resolve()), "output_dir": str(Path(args.output_dir).resolve()), "train": bool(args.train)}
+    capability_config = {
+        name: str(Path(getattr(args, name)).resolve())
+        for name in ("model_output", "baseline_output", "refined_output", "canonical_jepa", "strategy_labels", "metadata")
+        if getattr(args, name, None)
+    }
+    state["config"] = {"bars_snapshot": str(Path(args.bars_snapshot).resolve()), "report": str(Path(args.report).resolve()), "latents": str(effective_latents.resolve()), "output_dir": str(Path(args.output_dir).resolve()), "train": bool(args.train), "capability_inputs": capability_config, "evaluation_dir": str(Path(getattr(args, "evaluation_dir", ROOT / "evaluation")).resolve())}
     state["stages"] = state.get("stages", {})
     watching = bool(getattr(args, "watch", False))
     state.update({"status": "running" if args.execute else "dry-run", "last_run": time.time(), "next_action": "waiting_for_next_watch_interval" if watching else "manual_restart", "errors": []})

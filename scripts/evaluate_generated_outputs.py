@@ -129,6 +129,38 @@ def metrics(trades: list[dict[str, Any]], equity: list[float], initial: float, a
         "winning_trades": len(wins),
         "losing_trades": len(losses),
         "exposure_rate": len(trades) / len(equity) if equity else 0.0,
+        "drawdown_attribution": drawdown_attribution(trades),
+    }
+
+
+def drawdown_attribution(trades: list[dict[str, Any]]) -> dict[str, Any]:
+    """Summarize explicit causal entry/exit drawdown components.
+
+    Replay bars may provide ``drawdown_attribution`` with non-negative
+    ``entry`` and ``exit`` values.  The simple entry/exit price contract does
+    not contain enough intra-trade path information to infer these values, so
+    missing components are reported as unsupported rather than guessed.
+    """
+    if not trades:
+        return {"supported": False, "reason": "no_trades", "trade_count": 0}
+    components = []
+    for trade in trades:
+        attribution = trade.get("drawdown_attribution")
+        if not isinstance(attribution, dict) or not all(name in attribution for name in ("entry", "exit")):
+            return {"supported": False, "reason": "missing_explicit_entry_exit_components", "trade_count": len(trades)}
+        values = {name: attribution[name] for name in ("entry", "exit")}
+        if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0 for value in values.values()):
+            raise ValueError("drawdown attribution components must be finite and non-negative")
+        components.append(values)
+    totals = {name: round(sum(item[name] for item in components), 12) for name in ("entry", "exit")}
+    total = sum(totals.values())
+    return {
+        "supported": True,
+        "method": "explicit_trade_drawdown_components",
+        "trade_count": len(trades),
+        "entry": {"total": totals["entry"], "max": max(item["entry"] for item in components), "share": totals["entry"] / total if total else 0.0},
+        "exit": {"total": totals["exit"], "max": max(item["exit"] for item in components), "share": totals["exit"] / total if total else 0.0},
+        "total_attributed_drawdown": total,
     }
 
 
@@ -149,7 +181,10 @@ def replay(decisions: list[dict[str, Any]], bars: list[dict[str, Any]], fee_bps:
         if action != "HOLD":
             gross = (exit_price / entry - 1.0) * (1.0 if action == "LONG" else -1.0) * size / 100.0
             net_return = gross - cost
-            trades.append({"index": index, "action": action, "size_pct": size, "gross_return": gross, "net_return": net_return})
+            trade = {"index": index, "action": action, "size_pct": size, "gross_return": gross, "net_return": net_return}
+            if "drawdown_attribution" in bar:
+                trade["drawdown_attribution"] = bar["drawdown_attribution"]
+            trades.append(trade)
         equity.append(equity[-1] * (1.0 + net_return))
     return {"metrics": metrics(trades, equity, initial, annualization), "trades": trades, "equity_curve": equity}
 

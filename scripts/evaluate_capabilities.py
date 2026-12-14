@@ -53,6 +53,8 @@ def keyed(values, label):
     return result
 
 def action_of(row):
+    if row.get("canonical_action") in {"LONG", "SHORT", "HOLD"}:
+        return row["canonical_action"]
     if isinstance(row.get("label"), dict):
         return row["label"].get("action")
     try:
@@ -60,26 +62,53 @@ def action_of(row):
     except ValueError:
         return row.get("action")
 
-def capability_metrics(values, labels, canonical):
-    pairs = [(values[k], labels[k], canonical[k]) for k in labels]
-    valid = [(out, lab, jepa) for out, lab, jepa in pairs if action_of(lab) in {"LONG", "SHORT", "HOLD"}]
-    actions = [action_of(out) for out, _, _ in valid]
-    target = [action_of(lab) for _, lab, _ in valid]
-    jepa_actions = [action_of(jepa) for _, _, jepa in valid]
-    sizes = [decision(out)["size_pct"] if set(out) >= {"action", "size_pct", "stop_loss_pct", "take_profit_pct", "rationale"} else 0.0 for out, _, _ in valid]
-    target_sizes = [lab.get("label", lab).get("size_pct", 0) if isinstance(lab.get("label", lab), dict) else 0 for _, lab, _ in valid]
+def drawdown_attribution(values):
+    """Report only explicit per-record entry/exit attribution.
+
+    This evaluator has no equity replay, so it never infers drawdown from
+    actions or aggregate outcomes. Producers may attach
+    ``trade_outcome.drawdown_attribution`` or ``outcome.drawdown_attribution``.
+    """
+    components = []
+    records = values.values() if isinstance(values, dict) else values
+    for row in records:
+        outcome = row.get("trade_outcome", row.get("outcome"))
+        attribution = outcome.get("drawdown_attribution") if isinstance(outcome, dict) else None
+        if not isinstance(attribution, dict) or not all(name in attribution for name in ("entry", "exit")):
+            return {"supported": False, "reason": "missing_explicit_entry_exit_components", "record_count": len(values)}
+        item = {name: attribution[name] for name in ("entry", "exit")}
+        if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0 for value in item.values()):
+            raise ValueError("drawdown attribution components must be finite and non-negative")
+        components.append(item)
+    totals = {name: sum(item[name] for item in components) for name in ("entry", "exit")}
+    total = sum(totals.values())
+    return {"supported": True, "method": "explicit_record_drawdown_components", "record_count": len(values),
+            "entry": {"total": totals["entry"], "share": totals["entry"] / total if total else 0.0},
+            "exit": {"total": totals["exit"], "share": totals["exit"] / total if total else 0.0},
+            "total_attributed_drawdown": total}
+
+def capability_metrics(values, labels, canonical, metadata):
+    pairs = [(values[k], labels[k], canonical[k], metadata[k]) for k in labels]
+    valid = [(out, lab, jepa, meta) for out, lab, jepa, meta in pairs if action_of(lab) in {"LONG", "SHORT", "HOLD"}]
+    actions = [action_of(out) for out, _, _, _ in valid]
+    target = [action_of(lab) for _, lab, _, _ in valid]
+    jepa_actions = [action_of(jepa) for _, _, jepa, _ in valid]
+    sizes = [decision(out)["size_pct"] for out, _, _, _ in valid]
+    target_sizes = [lab.get("label", lab).get("size_pct", 0) if isinstance(lab.get("label", lab), dict) else 0 for _, lab, _, _ in valid]
     outcomes = []
-    for _, lab, _ in valid:
-        outcome = lab.get("trade_outcome", lab.get("outcome"))
+    for _, lab, _, meta in valid:
+        outcome = meta.get("trade_outcome", meta.get("outcome", lab.get("trade_outcome", lab.get("outcome"))))
         if isinstance(outcome, dict): outcome = outcome.get("net_pnl", outcome.get("pnl"))
         if isinstance(outcome, (int, float)) and math.isfinite(outcome): outcomes.append(float(outcome))
     return {
         "records": len(pairs), "scored_records": len(valid),
         "action_accuracy": sum(a == b for a, b in zip(actions, target)) / len(valid) if valid else 0.0,
-        "canonical_jepa_agreement": sum(a == b for a, b in zip(actions, jepa_actions)) / len(valid) if valid else 0.0,
+        "canonical_jepa_coverage": sum(a in {"LONG", "SHORT", "HOLD"} for a in jepa_actions) / len(valid) if valid else 0.0,
+        "canonical_jepa_agreement": sum(a == b for a, b in zip(actions, jepa_actions) if b in {"LONG", "SHORT", "HOLD"}) / sum(b in {"LONG", "SHORT", "HOLD"} for b in jepa_actions) if any(b in {"LONG", "SHORT", "HOLD"} for b in jepa_actions) else 0.0,
         "mean_absolute_size_error": sum(abs(a-b) for a,b in zip(sizes, target_sizes)) / len(valid) if valid else 0.0,
         "profitable_outcome_records": sum(x > 0 for x in outcomes),
         "profitable_outcome_coverage": sum(x > 0 for x in outcomes) / len(outcomes) if outcomes else 0.0,
+        "drawdown_attribution": drawdown_attribution(metadata),
     }
 def evaluate(model_output, baseline_output, refined_output, canonical_jepa, strategy_labels, metadata, artifact_dir):
     paths=[Path(x) for x in (model_output,baseline_output,refined_output,canonical_jepa,strategy_labels,metadata)]
@@ -103,9 +132,12 @@ def evaluate(model_output, baseline_output, refined_output, canonical_jepa, stra
             if set(values) != set(sources): raise ValueError(f"{name} output keys do not match capability inputs")
             for value in values.values(): decision(value)
     canonical_map = keyed(canonical, "canonical JEPA") if any("decision_ts" in item or "decision_at" in item for item in canonical) else {index: item for index, item in enumerate(canonical)}
-    metrics = {name: capability_metrics(values, sources, canonical_map) for name, values in output_maps.items()}
+    metadata_map = keyed(metadata, "metadata") if any("decision_ts" in item or "decision_at" in item for item in metadata) else {index: item for index, item in enumerate(metadata)}
+    if set(canonical_map) != set(sources) or set(metadata_map) != set(sources):
+        raise ValueError("canonical JEPA and metadata coverage differs from strategy labels")
+    metrics = {name: capability_metrics(values, sources, canonical_map, metadata_map) for name, values in output_maps.items()}
     metrics["comparison"] = {name: {"action_accuracy_delta_vs_baseline": values["action_accuracy"] - metrics["baseline"]["action_accuracy"], "canonical_agreement_delta_vs_baseline": values["canonical_jepa_agreement"] - metrics["baseline"]["canonical_jepa_agreement"]} for name, values in metrics.items() if name in {"model", "refined"}}
-    manifest={"schema":"trading-mlx.capability-evaluation.v1","offline_only":True,"training":False,"records":len(model),"inputs":{str(p):digest(p) for p in paths},"comparisons":{"model_vs_baseline":len(model),"model_vs_refined":len(model)},"metrics":metrics}
+    manifest={"schema":"trading-mlx.capability-evaluation.v1","offline_only":True,"training":False,"records":len(model),"keyed_records":bool(any("decision_ts" in item or "decision_at" in item for item in labels)),"inputs":{str(p):digest(p) for p in paths},"comparisons":{"model_vs_baseline":len(model),"model_vs_refined":len(model)},"metrics":metrics}
     out=Path(artifact_dir); out.mkdir(parents=True,exist_ok=True)
     (out/"capability_metrics.json").write_text(json.dumps({"records":len(model),"valid":True,"models":metrics},indent=2,sort_keys=True)+"\n")
     (out/"capability_comparison.json").write_text(json.dumps({**manifest["comparisons"], **metrics["comparison"]},indent=2,sort_keys=True)+"\n")
