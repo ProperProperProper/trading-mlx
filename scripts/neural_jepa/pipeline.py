@@ -38,23 +38,61 @@ class BarsReader:
             raise FileNotFoundError(self.path)
 
     def read(self, symbol="BTCUSDT", timeframe="4m", start_ts=None, end_ts=None):
+        minutes = parse_timeframe(timeframe)
         uri = f"file:{self.path}?mode=ro"
         con = sqlite3.connect(uri, uri=True)
         con.row_factory = sqlite3.Row
         try:
+            source_tf = timeframe if minutes == 1 else timeframe
             q = "SELECT ts,o,h,l,c,v FROM bars WHERE symbol=? AND tf=?"
-            args: list[Any] = [symbol, timeframe]
+            args: list[Any] = [symbol, source_tf]
             if start_ts is not None: q += " AND ts>=?"; args.append(int(start_ts))
             if end_ts is not None: q += " AND ts<=?"; args.append(int(end_ts))
             q += " ORDER BY ts"
             rows = [dict(r) for r in con.execute(q, args)]
+            if not rows and minutes > 1:
+                args[1] = "1m"
+                rows = [dict(r) for r in con.execute(q, args)]
             if not rows: raise ValueError("no allowlisted bars matched symbol/timeframe")
             if any(not all(math.isfinite(float(r[k])) for k in ("o","h","l","c","v")) for r in rows):
                 raise ValueError("non-finite OHLCV value")
             if any(rows[i]["ts"] >= rows[i+1]["ts"] for i in range(len(rows)-1)):
                 raise ValueError("bars are not strictly chronological")
-            return rows
+            return aggregate_bars(rows, minutes) if minutes > 1 else rows
         finally: con.close()
+
+
+def parse_timeframe(value: str) -> int:
+    """Return supported minute timeframe; only 1m through 35m is accepted."""
+    text = str(value).strip().lower()
+    if not text.endswith("m") or not text[:-1].isdigit():
+        raise ValueError("timeframe must be an integer number of minutes, e.g. 1m")
+    minutes = int(text[:-1])
+    if not 1 <= minutes <= 35:
+        raise ValueError("timeframe must be between 1m and 35m")
+    return minutes
+
+
+def aggregate_bars(rows: list[dict], minutes: int) -> list[dict]:
+    """Causally aggregate contiguous 1m OHLCV candles into complete buckets."""
+    if minutes == 1:
+        return rows
+    buckets: dict[int, list[dict]] = {}
+    width = minutes * 60
+    for row in rows:
+        bucket = int(row["ts"]) // width * width
+        buckets.setdefault(bucket, []).append(row)
+    result = []
+    for bucket, group in sorted(buckets.items()):
+        group.sort(key=lambda item: item["ts"])
+        if len(group) != minutes or any(int(group[i]["ts"]) + 60 != int(group[i + 1]["ts"]) for i in range(len(group) - 1)):
+            continue
+        result.append({"ts": bucket, "o": group[0]["o"], "h": max(x["h"] for x in group),
+                      "l": min(x["l"] for x in group), "c": group[-1]["c"],
+                      "v": sum(float(x["v"]) for x in group)})
+    if not result:
+        raise ValueError(f"no complete {minutes}m buckets could be formed from 1m bars")
+    return result
 
 
 @dataclass
@@ -217,7 +255,7 @@ def build_manifest(source_db, output_dir, config, dataset):
     (p/"manifest.json").write_text(json.dumps(m,indent=2,sort_keys=True)+"\n"); return m
 
 def main(argv=None):
-    ap=argparse.ArgumentParser(); ap.add_argument("--bars-db",required=True); ap.add_argument("--output-dir",required=True); ap.add_argument("--symbol",default="BTCUSDT"); ap.add_argument("--timeframe",default="4m"); ap.add_argument("--window",type=int,default=32); ap.add_argument("--horizon",type=int,default=3); ap.add_argument("--steps",type=int,default=100); ap.add_argument("--batch-size",type=int,default=32); ap.add_argument("--learning-rate",type=float,default=1e-3); ap.add_argument("--ema-decay",type=float,default=.996); ap.add_argument("--seed",type=int,default=42); args=ap.parse_args(argv)
+    ap=argparse.ArgumentParser(); ap.add_argument("--bars-db",required=True); ap.add_argument("--output-dir",required=True); ap.add_argument("--symbol",default="BTCUSDT"); ap.add_argument("--timeframe",default="4m", type=parse_timeframe); ap.add_argument("--window",type=int,default=32); ap.add_argument("--horizon",type=int,default=3); ap.add_argument("--steps",type=int,default=100); ap.add_argument("--batch-size",type=int,default=32); ap.add_argument("--learning-rate",type=float,default=1e-3); ap.add_argument("--ema-decay",type=float,default=.996); ap.add_argument("--seed",type=int,default=42); args=ap.parse_args(argv); args.timeframe=f"{args.timeframe}m"
     bars=BarsReader(args.bars_db).read(args.symbol,args.timeframe); ds=CausalWindowDataset(bars,args.window,args.horizon); cfg=vars(args).copy(); cfg.pop("bars_db"); model=NeuralJEPA(horizon=args.horizon); train(model,ds,args.steps,args.batch_size,args.learning_rate,args.ema_decay,args.seed); out=Path(args.output_dir); save_checkpoint(model,out/"neural_jepa.safetensors",ds,cfg); build_manifest(args.bars_db,out,cfg,ds); export_latents(model,ds,out/"latents.jsonl",args.bars_db,cfg)
 
 if __name__ == "__main__": main()

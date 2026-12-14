@@ -4,7 +4,19 @@ import pytest
 
 ROOT=Path(__file__).parents[1]; sys.path.insert(0,str(ROOT/"scripts"))
 mlx=pytest.importorskip("mlx")
-from neural_jepa.pipeline import BarsReader, CausalWindowDataset, NeuralJEPA, build_manifest, export_latents, train
+from neural_jepa.pipeline import BarsReader, CausalWindowDataset, NeuralJEPA, aggregate_bars, build_manifest, export_latents, parse_timeframe, train
+
+def test_supported_timeframes_are_one_to_thirty_five_minutes():
+    assert parse_timeframe("1m") == 1
+    assert parse_timeframe("35m") == 35
+    for value in ("0m", "36m", "1h", "m"):
+        with pytest.raises(ValueError): parse_timeframe(value)
+
+def test_aggregate_bars_uses_complete_contiguous_buckets():
+    rows = [{"ts": 60*i, "o": i, "h": i+1, "l": i-1, "c": i+.5, "v": 2} for i in range(4)]
+    result = aggregate_bars(rows, 2)
+    assert [row["ts"] for row in result] == [0, 120]
+    assert result[0]["o"] == 0 and result[0]["c"] == 1.5 and result[0]["v"] == 4
 
 def make_db(tmp_path, n=80):
     p=tmp_path/"bars.sqlite3"; c=sqlite3.connect(p); c.execute("create table bars(symbol text, tf text, ts integer, o real,h real,l real,c real,v real, primary key(symbol,tf,ts))")

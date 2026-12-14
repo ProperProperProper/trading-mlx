@@ -125,6 +125,23 @@ python3 scripts/orchestrate_pipeline.py \
   --train --execute --watch --interval 300
 ```
 
+Neural JEPA supports every integer candle interval from `1m` through `35m`.
+It reads a copied `bars.sqlite3` snapshot, uses existing interval data when
+available, and otherwise causally aggregates complete contiguous `1m` candles.
+To build persistent JEPA artifacts for the full interval matrix (this remains
+offline model training; it does not run paper/live trading):
+
+```sh
+/Users/local.local/.local/share/uv/tools/mlx-lm/bin/python \
+  scripts/run_jepa_interval_sweep.py \
+  --bars-db artifacts/auto-snapshot/bars.sqlite3 \
+  --output-root artifacts/jepa-intervals --steps 1000
+```
+
+Each interval is written under `artifacts/jepa-intervals/{1m..35m}` with its
+own manifest and latents. The orchestrator `--interval 300` remains a watch
+polling delay in seconds, not a market candle interval.
+
 The runner fingerprints declared stage inputs, uses an exclusive lock during
 execution, retries failures, records stage state with an atomic replace, and
 skips unchanged completed stages. The dashboard refreshes its read-only view
