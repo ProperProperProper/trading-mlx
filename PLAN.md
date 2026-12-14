@@ -221,6 +221,7 @@ cd /Users/local.local/Projects/trading-mlx
   --bars-snapshot /path/to/snapshot/bars.sqlite3 \
   --report /path/to/research/staged-backtest-BTCUSDT-<stamp>-<attempt>.json \
   --labels ./source-export/bybit_decisions.jsonl \
+  --refinements /path/to/refined-candidates.jsonl \
   --latents ./artifacts/neural-jepa/latents.jsonl \
   --output-dir ./data
 python3 scripts/validate_dataset.py --data-dir ./data --strict
@@ -243,6 +244,13 @@ Training is blocked if the staged report, label export, neural latent
 manifest, aligned metadata, and strict dataset manifest disagree on symbol,
 timeframe, decision timestamps, source hashes, split membership, or the exact
 post-refinement candidate.
+
+`run_bybit_label_export.sh` emits per-decision labels only. The refined
+candidate artifact is a separate required input to
+`prepare_jepa_training_data.sh`; that step invokes `prepare_risk_targets.py`
+and fails closed if the artifact is absent or its profit/drawdown fields are
+invalid. Risk-target ranking is metadata and does not replace per-decision
+labels.
 
 ### Phase 2.9 gate
 
@@ -334,8 +342,8 @@ The required entry point is:
 scripts/recompile_local_model.py
 ```
 
-It is dry-run by default. The dry-run must print the planned target/draft
-fusion commands, verify required inputs, and write no fused model files.
+It is dry-run by default. The dry-run must print the planned fusion command,
+verify the base model/adapter/output paths, and write no fused model files.
 Writing artifacts requires the explicit `--execute` flag.
 
 ### Exact command flow
@@ -369,8 +377,10 @@ Only after all dataset, refinement, leakage, and adapter gates pass:
 
 Run the execute command separately for the 0.5B model when ready. The Python
 gate may invoke the installed `/Users/local.local/.local/bin/mlx_lm.fuse`
-primitive internally. Do not add a shell wrapper or bypass the gate with
-direct recompilation commands in the end-to-end workflow.
+primitive internally. The optional `--dataset` and `--jepa` arguments add
+provenance hashes to the manifest; they are not currently required by the
+script. Do not add a shell wrapper or bypass the gate with direct
+recompilation commands in the end-to-end workflow.
 
 ### Required artifacts
 
@@ -396,10 +406,9 @@ custom-7b-trading/  (or custom-0.5b-trading/)
 
 The current script validates the base model path, adapter configuration,
 distinct output path, forbidden runtime paths, and optional GGUF path. With
-`--execute`, it records dataset/JEPA hashes when those optional provenance
-inputs are supplied and writes a deterministic recompilation manifest. Each
-fused directory must contain valid MLX configuration and weight artifacts
-before Phase 5 begins.
+`--execute`, it writes a recompilation manifest and records dataset/JEPA hashes
+when those optional provenance inputs are supplied. Each fused directory must
+contain valid MLX configuration and weight artifacts before Phase 5 begins.
 
 Gate status: `BLOCKED` until the final dataset/test split is frozen and all
 prior gates pass; `PASS` after each approved native fusion completes and its
@@ -413,6 +422,24 @@ output is inspected. Current status is implemented and intentionally not run.
 - Run deterministic generation with temperature `0` and fixed token limits.
 - Validate every generated decision as strict JSON; reject malformed outputs.
 - Persist raw outputs, parsed decisions, hashes, latency, and configuration.
+
+The implemented generated-output evaluator is:
+
+```sh
+python3 scripts/evaluate_generated_outputs.py \
+  --bars /path/to/aligned-bars.jsonl \
+  --baseline /path/to/baseline.jsonl \
+  --refined /path/to/refined.jsonl \
+  --model /path/to/model.jsonl \
+  --artifact-dir ./evaluation \
+  --fee-bps 1 --slippage-bps 1 --funding-bps 0
+```
+
+It performs strict output validation and deterministic same-bar replay for all
+three strategies. It writes `metrics.json`, `comparison.json`, per-strategy
+trade/equity artifacts, and an offline manifest. It does not train a model or
+place paper/live orders. The replay uses aligned `{entry, exit}` rows; it is
+an evaluation harness, not a replacement for the BYBIT canonical replay.
 
 ### 4.1 Optional local inference with speculative decoding
 ```sh

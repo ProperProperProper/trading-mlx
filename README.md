@@ -90,7 +90,12 @@ The artifact uses a context encoder, predictor, EMA target encoder, stop-gradien
   ./source-export/bybit_decisions.jsonl
 ```
 
-This also writes `bybit_decisions.jsonl.refinements.json`, containing candidate parameters, return, drawdown, profit factor, strategy hashes, seeds, and refinement eligibility. Profitable/high-drawdown candidates are refinement inputs, not automatic final labels. The selected post-refinement candidate must remain profitable under risk and robustness gates.
+The exporter writes the per-decision label JSONL. It does not itself create a
+risk-target sidecar. Supply the matching refined-candidate artifact separately;
+it must contain finite profit, nonnegative max drawdown, candidate identity,
+and provenance for the same staged replay. Profitable/high-drawdown candidates
+are refinement inputs, not automatic final labels. The selected post-refinement
+candidate must remain profitable under the BYBIT replay and robustness gates.
 
 ### 3. Prepare the supervised dataset
 
@@ -99,6 +104,7 @@ This also writes `bybit_decisions.jsonl.refinements.json`, containing candidate 
   --bars-snapshot /path/to/copied/bars.sqlite3 \
   --report /path/to/research/staged-backtest-BTCUSDT-<stamp>-<attempt>.json \
   --labels ./source-export/bybit_decisions.jsonl \
+  --refinements /path/to/refined-candidates.jsonl \
   --latents ./artifacts/neural-jepa/latents.jsonl \
   --output-dir ./data
 python3 scripts/validate_dataset.py --data-dir ./data --strict
@@ -106,9 +112,10 @@ python3 scripts/validate_dataset.py --data-dir ./data --strict
 
 Preparation fails closed if the refinement sidecar is absent, labels are not explicit, timestamps are future-dated, latent coverage is incomplete, or forbidden live/paper/order content is present.
 
-The preparation step also records the risk target `profit - lambda * max_drawdown`
-for every refined candidate. This metadata is an input gate; it does not train
-the model or turn aggregate rankings into labels.
+The preparation step invokes `scripts/prepare_risk_targets.py` on the supplied
+refinement artifact and records the risk target `profit - lambda * max_drawdown`
+for every candidate. This metadata is an input gate; it does not train the
+model or turn aggregate rankings into labels.
 
 ### 4. Fine-tune and evaluate
 
@@ -125,6 +132,16 @@ offline comparison with `scripts/evaluate_generated_outputs.py`. It validates
 the strict decision schema and reports total return, max drawdown, Sharpe,
 win rate, profit factor, trade count, exposure, equity curves, and baseline
 comparisons under identical fees, slippage, and funding assumptions.
+
+```sh
+python3 scripts/evaluate_generated_outputs.py \
+  --bars /path/to/aligned-bars.jsonl \
+  --baseline /path/to/baseline.jsonl \
+  --refined /path/to/refined.jsonl \
+  --model /path/to/model.jsonl \
+  --artifact-dir ./evaluation \
+  --fee-bps 1 --slippage-bps 1 --funding-bps 0
+```
 
 ## Local model recompilation
 
