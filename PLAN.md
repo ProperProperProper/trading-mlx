@@ -9,6 +9,9 @@ Fine-tune a **7B target model** (`mlx-community/Qwen2.5-Coder-7B-Instruct-4bit`)
 
 - Work only in this repository.
 - Use JEPA representations, historical/offline data, and held-out tests only.
+- All experiments are blind walk-forward backtests: each decision can use only
+  data available before its timestamp; later validation/test windows are never
+  used to train, select, or tune the model.
 - Paper trading, live exchange connectivity, live orders, and deployment are out of scope.
 - Do not train a model until the dataset and leakage gates below pass.
 - The final test split is immutable once model or evaluation decisions begin.

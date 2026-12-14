@@ -32,6 +32,8 @@ The canonical deterministic JEPA and strategy replay live in:
 - No live trading, paper trading, exchange connectivity, or order submission.
 - Completed candles only; no future feature or label leakage.
 - Chronological train/validation/test splits; never random shuffling.
+- Blind walk-forward only: training uses past backtest windows, validation is
+  later, and the final test window remains unseen until final evaluation.
 - The final test split is immutable once model decisions begin.
 - Never use runtime state, fills, order recovery, credentials, or account DBs.
 - Aggregate profitability and rankings are not per-decision labels.
