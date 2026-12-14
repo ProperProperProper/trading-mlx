@@ -86,9 +86,9 @@ def dashboard_status(root: str | Path) -> dict[str, Any]:
     }
 
 
-def bars_metadata(database: str | Path) -> dict[str, Any]:
+def bars_metadata(database: str | Path, root: str | Path | None = None) -> dict[str, Any]:
     """Read aggregate metadata from a copied bars.sqlite3 snapshot only."""
-    path = Path(database).resolve()
+    path = _safe_path(Path(database), Path(root).resolve()) if root is not None else Path(database).resolve()
     if path.name != "bars.sqlite3" or any(term in str(path).lower() for term in FORBIDDEN):
         raise ValueError("only a safe copied bars.sqlite3 snapshot is allowed")
     if not path.is_file():
@@ -100,6 +100,10 @@ def bars_metadata(database: str | Path) -> dict[str, Any]:
             raise ValueError("bars table is required")
         if not tables <= {"bars", "market_events", "sqlite_sequence"}:
             raise ValueError("bars snapshot contains unexpected tables")
+        if not {row[1] for row in con.execute("pragma table_info(bars)")} >= {"symbol", "tf", "ts"}:
+            raise ValueError("bars table has an invalid schema")
+        if "market_events" in tables and not {row[1] for row in con.execute("pragma table_info(market_events)")} >= {"symbol", "kind", "ts"}:
+            raise ValueError("market_events table has an invalid schema")
         groups = con.execute(
             "select symbol, tf, count(*), min(ts), max(ts) from bars group by symbol, tf order by symbol, tf"
         ).fetchall()
@@ -135,10 +139,10 @@ def make_handler(root: Path, database: Path | None):
                 elif path == "/api/artifacts": value = {"artifacts": artifact_inventory(root)}
                 elif path == "/api/bars":
                     if database is None: raise ValueError("bars snapshot was not configured")
-                    value = bars_metadata(database)
+                    value = bars_metadata(database, root)
                 else: return self._send(404, {"error": "not_found"})
                 self._send(200, value)
-            except (OSError, ValueError, json.JSONDecodeError) as exc:
+            except (OSError, ValueError, json.JSONDecodeError, sqlite3.Error) as exc:
                 self._send(400, {"error": str(exc)})
 
         def do_POST(self):  # noqa: N802
@@ -157,7 +161,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args(argv)
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(args.root.resolve(), args.bars_db.resolve() if args.bars_db else None))
+    root = args.root.resolve()
+    database = _safe_path(args.bars_db, root) if args.bars_db else None
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(root, database))
     print(f"offline dashboard listening on http://{args.host}:{args.port}")
     server.serve_forever()
     return 0
