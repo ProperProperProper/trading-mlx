@@ -60,7 +60,10 @@ def parse_decision(value: Any, source: str = "output") -> dict[str, Any]:
         messages = value["messages"]
         if not isinstance(messages, list) or not messages:
             raise ValueError(f"{source}: invalid messages")
-        value = json.loads(messages[-1]["content"])
+        try:
+            value = json.loads(messages[-1]["content"])
+        except (IndexError, KeyError, TypeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"{source}: invalid JSON message content") from exc
     if not isinstance(value, dict) or set(value) != REQUIRED:
         raise ValueError(f"{source}: output schema must contain exactly {sorted(REQUIRED)}")
     if value["action"] not in ACTIONS:
@@ -177,6 +180,9 @@ def replay(decisions: list[dict[str, Any]], bars: list[dict[str, Any]], fee_bps:
     if len(decisions) != len(bars):
         raise ValueError(f"decision/bar count mismatch: {len(decisions)} != {len(bars)}")
     equity = [initial]
+    timestamps = [row_key(bar)[-1] for bar in bars if any(field in bar for field in ("decision_ts", "decision_at", "timestamp", "ts"))]
+    if timestamps and any(timestamps[i] >= timestamps[i + 1] for i in range(len(timestamps) - 1)):
+        raise ValueError("bars must be strictly chronological")
     trades = []
     cost = (2 * fee_bps + 2 * slippage_bps + funding_bps) / 10000.0
     for index, (decision, bar) in enumerate(zip(decisions, bars)):

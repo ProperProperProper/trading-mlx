@@ -101,13 +101,13 @@ def capability_metrics(values, labels, canonical, metadata):
     outcomes = []
     for _, lab, _, meta in valid:
         outcome = meta.get("trade_outcome", meta.get("outcome", lab.get("trade_outcome", lab.get("outcome"))))
-        if isinstance(outcome, dict): outcome = outcome.get("net_pnl", outcome.get("pnl"))
+        if isinstance(outcome, dict): outcome = outcome.get("net_pnl", outcome.get("net_return", outcome.get("return_pct", outcome.get("pnl"))))
         if isinstance(outcome, (int, float)) and math.isfinite(outcome): outcomes.append(float(outcome))
     return {
         "records": len(pairs), "scored_records": len(valid),
         "action_accuracy": sum(a == b for a, b in zip(actions, target)) / len(valid) if valid else 0.0,
         "canonical_jepa_coverage": sum(a in {"LONG", "SHORT", "HOLD"} for a in jepa_actions) / len(valid) if valid else 0.0,
-        "canonical_jepa_agreement": sum(a == b for a, b in zip(actions, jepa_actions) if b in {"LONG", "SHORT", "HOLD"}) / sum(b in {"LONG", "SHORT", "HOLD"} for b in jepa_actions) if any(b in {"LONG", "SHORT", "HOLD"} for b in jepa_actions) else 0.0,
+        "canonical_jepa_agreement": (sum(a == b for a, b in zip(actions, jepa_actions) if b in {"LONG", "SHORT", "HOLD"}) / sum(b in {"LONG", "SHORT", "HOLD"} for b in jepa_actions) if any(b in {"LONG", "SHORT", "HOLD"} for b in jepa_actions) else None),
         "mean_absolute_size_error": sum(abs(a-b) for a,b in zip(sizes, target_sizes)) / len(valid) if valid else 0.0,
         "profitable_outcome_records": sum(x > 0 for x in outcomes),
         "profitable_outcome_coverage": sum(x > 0 for x in outcomes) / len(outcomes) if outcomes else 0.0,
@@ -139,7 +139,7 @@ def evaluate(model_output, baseline_output, refined_output, canonical_jepa, stra
     if set(canonical_map) != set(sources) or set(metadata_map) != set(sources):
         raise ValueError("canonical JEPA and metadata coverage differs from strategy labels")
     metrics = {name: capability_metrics(values, sources, canonical_map, metadata_map) for name, values in output_maps.items()}
-    metrics["comparison"] = {name: {"action_accuracy_delta_vs_baseline": values["action_accuracy"] - metrics["baseline"]["action_accuracy"], "canonical_agreement_delta_vs_baseline": values["canonical_jepa_agreement"] - metrics["baseline"]["canonical_jepa_agreement"]} for name, values in metrics.items() if name in {"model", "refined"}}
+    metrics["comparison"] = {name: {"action_accuracy_delta_vs_baseline": values["action_accuracy"] - metrics["baseline"]["action_accuracy"], **({"canonical_agreement_delta_vs_baseline": values["canonical_jepa_agreement"] - metrics["baseline"]["canonical_jepa_agreement"]} if isinstance(values["canonical_jepa_agreement"], (int, float)) and isinstance(metrics["baseline"]["canonical_jepa_agreement"], (int, float)) else {})} for name, values in metrics.items() if name in {"model", "refined"}}
     manifest={"schema":"trading-mlx.capability-evaluation.v1","offline_only":True,"training":False,"records":len(model),"keyed_records":bool(any("decision_ts" in item or "decision_at" in item for item in labels)),"inputs":{str(p):digest(p) for p in paths},"comparisons":{"model_vs_baseline":len(model),"model_vs_refined":len(model)},"metrics":metrics}
     out=Path(artifact_dir); out.mkdir(parents=True,exist_ok=True)
     (out/"capability_metrics.json").write_text(json.dumps({"records":len(model),"valid":True,"models":metrics},indent=2,sort_keys=True)+"\n")
