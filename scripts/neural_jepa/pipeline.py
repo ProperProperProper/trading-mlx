@@ -15,7 +15,10 @@ try:
     import mlx.nn as nn
     import mlx.optimizers as optim
 except ImportError as exc:  # clear failure for non-Apple/non-MLX environments
-    raise RuntimeError("Neural JEPA requires MLX. Run with /Users/local.local/.local/share/uv/tools/mlx-lm/bin/python") from exc
+    raise RuntimeError(
+        "Neural JEPA requires MLX; run it with an MLX-enabled Python interpreter "
+        "(set MLX_PYTHON or install mlx on this machine)"
+    ) from exc
 
 
 def sha256(path: Path) -> str:

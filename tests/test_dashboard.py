@@ -1,4 +1,5 @@
 import json
+import time
 import sys
 from pathlib import Path
 from urllib.request import urlopen
@@ -6,6 +7,7 @@ from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 from dashboard import collect_status, make_handler
+from dashboard_backend import bars_metadata
 
 
 def test_collect_status_is_read_only_and_reports_pipeline(tmp_path):
@@ -45,10 +47,29 @@ def test_orchestrator_state_is_read_only_and_normalized(tmp_path):
 
 def test_custom_state_path_is_supported(tmp_path):
     state = tmp_path / "custom.json"
-    state.write_text(json.dumps({"state": "running", "current_stage": "export"}))
+    state.write_text(json.dumps({"state": "running", "current_stage": "export", "last_run": time.time()}))
     status = collect_status(tmp_path, state)
     assert status["orchestrator"]["status"] == "running"
     assert status["orchestrator"]["current_stage"] == "export"
+
+
+def test_stale_running_state_is_not_reported_as_active(tmp_path):
+    state = tmp_path / "orchestrator-state.json"
+    state.write_text(json.dumps({"status": "running", "current_stage": "train", "last_run": time.time() - 3600}))
+    orchestrator = collect_status(tmp_path)["orchestrator"]
+    assert orchestrator["status"] == "stale"
+    assert orchestrator["reported_status"] == "running"
+    assert orchestrator["stale"] is True
+    assert orchestrator["next_action"] == "restart_orchestrator"
+    assert "stale" in orchestrator["errors"][-1]
+
+
+def test_running_state_without_heartbeat_is_stale(tmp_path):
+    state = tmp_path / "orchestrator-state.json"
+    state.write_text(json.dumps({"status": "running", "current_stage": "train"}))
+    orchestrator = collect_status(tmp_path)["orchestrator"]
+    assert orchestrator["status"] == "stale"
+    assert orchestrator["age_seconds"] is None
 
 
 def test_dashboard_discovers_evaluation_manifests_under_artifacts(tmp_path):
@@ -73,3 +94,16 @@ def test_dashboard_discovers_capability_manifest_under_custom_artifacts(tmp_path
     (evaluation / "manifest.json").write_text(json.dumps({"schema": "trading-mlx.capability-evaluation.v1", "records": 3}))
     status = collect_status(tmp_path)
     assert status["capability_evaluation"]["status"] == "available"
+
+
+def test_backend_requires_artifact_root_for_bars_metadata(tmp_path):
+    database = tmp_path / "bars.sqlite3"
+    import sqlite3
+    with sqlite3.connect(database) as db:
+        db.execute("create table bars (symbol text, tf text, ts integer, o real, h real, l real, c real, v real)")
+    try:
+        bars_metadata(database)  # type: ignore[call-arg]
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("bars_metadata must require an artifact root")

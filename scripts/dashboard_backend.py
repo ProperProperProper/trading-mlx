@@ -86,9 +86,9 @@ def dashboard_status(root: str | Path) -> dict[str, Any]:
     }
 
 
-def bars_metadata(database: str | Path, root: str | Path | None = None) -> dict[str, Any]:
+def bars_metadata(database: str | Path, root: str | Path) -> dict[str, Any]:
     """Read aggregate metadata from a copied bars.sqlite3 snapshot only."""
-    path = _safe_path(Path(database), Path(root).resolve()) if root is not None else Path(database).resolve()
+    path = _safe_path(Path(database), Path(root).resolve())
     if path.name != "bars.sqlite3" or any(term in str(path).lower() for term in FORBIDDEN):
         raise ValueError("only a safe copied bars.sqlite3 snapshot is allowed")
     if not path.is_file():

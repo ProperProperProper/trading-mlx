@@ -5,10 +5,35 @@ from __future__ import annotations
 import argparse
 import json
 import sqlite3
+import time
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from dashboard_backend import artifact_inventory, bars_metadata
+
+ORCHESTRATOR_STALE_AFTER_SECONDS = 15 * 60
+
+
+def _state_timestamp(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if value == value and abs(value) != float("inf") else None
+    if isinstance(value, str):
+        text = value.strip()
+        try:
+            numeric = float(text)
+            return numeric if numeric == numeric and abs(numeric) != float("inf") else None
+        except ValueError:
+            try:
+                parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    return None
+                return parsed.astimezone(timezone.utc).timestamp()
+            except ValueError:
+                return None
+    return None
 
 
 def _json(path: Path) -> dict[str, Any] | None:
@@ -36,8 +61,16 @@ def _orchestrator_state(root: Path, state_path: Path | None) -> tuple[dict[str, 
             raw = _json(path) or {}
             errors = raw.get("errors", raw.get("error", []))
             if not isinstance(errors, list): errors = [errors]
-            return {"status": raw.get("status", raw.get("state", "unknown")), "current_stage": raw.get("current_stage", raw.get("stage")), "last_run": raw.get("last_run", raw.get("last_run_at")), "errors": errors, "next_action": raw.get("next_action"), "state_path": str(path)}, path
-    return {"status": "unavailable", "current_stage": None, "last_run": None, "errors": [], "next_action": None, "state_path": str(candidates[0]) if candidates else None}, None
+            status = raw.get("status", raw.get("state", "unknown"))
+            last_run = raw.get("last_run", raw.get("last_run_at", raw.get("updated_at")))
+            observed_at = _state_timestamp(last_run)
+            age = None if observed_at is None else max(0.0, time.time() - observed_at)
+            stale = status == "running" and (age is None or age > ORCHESTRATOR_STALE_AFTER_SECONDS)
+            if stale:
+                status = "stale"
+                errors = [*errors, "orchestrator state is stale; no recent heartbeat"]
+            return {"status": status, "reported_status": raw.get("status", raw.get("state", "unknown")), "current_stage": raw.get("current_stage", raw.get("stage")), "last_run": last_run, "age_seconds": age, "stale": stale, "errors": errors, "next_action": raw.get("next_action") or ("restart_orchestrator" if stale else None), "state_path": str(path)}, path
+    return {"status": "unavailable", "reported_status": "unavailable", "current_stage": None, "last_run": None, "age_seconds": None, "stale": False, "errors": [], "next_action": None, "state_path": str(candidates[0]) if candidates else None}, None
 
 
 def collect_status(root: str | Path, state_path: str | Path | None = None) -> dict[str, Any]:
