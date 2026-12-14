@@ -76,6 +76,8 @@ def integrate(latent_input: str | Path, label_input: str | Path, output_dir: str
             if not isinstance(r.get("latent_vector"), list) or not r["latent_vector"]: raise ValueError("invalid_latent_vector")
             if any(isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(float(x)) for x in r["latent_vector"]): raise ValueError("invalid_latent_vector")
             k = _key(r)
+            for availability in ("available_at", "available_ts"):
+                if availability in r and ts(r[availability]) > k[3]: raise ValueError("future_latent")
             if k in latents: raise ValueError("duplicate_latent_key")
             latents[k] = r
         except (ValueError, TypeError): reject("line_%d_invalid" % line)

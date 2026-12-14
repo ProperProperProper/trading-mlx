@@ -29,3 +29,10 @@ def test_rejects_duplicate_and_missing_future_labels(tmp_path):
 def test_rejects_forbidden_and_aggregate_only_labels(tmp_path):
     l,y=tmp_path/"l.jsonl",tmp_path/"y.jsonl"; write(l,[latent()]); write(y,[{"decision_ts":100,"metrics":{"profit_factor":2}}])
     m=integrate(l,y,tmp_path/"o"); assert m["counts"]["train"] == 0
+
+def test_rejects_future_latent_availability(tmp_path):
+    l,y=tmp_path/"l.jsonl",tmp_path/"y.jsonl"
+    z=latent(100); z["available_at"]=200
+    write(l,[z]); write(y,[label(100)])
+    m=integrate(l,y,tmp_path/"out")
+    assert any("invalid" in key for key in m["rejections"])

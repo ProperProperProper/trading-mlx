@@ -8,12 +8,13 @@ def digest(path): return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def infer(model, inputs, outputs, generator=None, max_tokens=256):
     model, inputs, outputs = map(Path, (model, inputs, outputs))
     if not model.exists() or not inputs.is_file(): raise ValueError("model and input JSONL are required")
+    if max_tokens < 1 or outputs.exists(): raise ValueError("max_tokens must be positive and output must not already exist")
     rows=[json.loads(x) for x in inputs.read_text().splitlines() if x.strip()]
     if not rows: raise ValueError("input JSONL is empty")
     executable=generator or os.environ.get("MLX_GENERATE_BIN", "/Users/local.local/.local/bin/mlx_lm.generate")
     results=[]
     for row in rows:
-        prompt=row["messages"][1]["content"] if isinstance(row,dict) and isinstance(row.get("messages"),list) else row.get("prompt")
+        prompt=row["messages"][1]["content"] if isinstance(row,dict) and isinstance(row.get("messages"),list) and len(row["messages"]) >= 2 else row.get("prompt") if isinstance(row,dict) else None
         if not isinstance(prompt,str): raise ValueError("each input requires chat messages or prompt")
         command=[executable,"--model",str(model),"--temp","0","--max-tokens",str(max_tokens),"--prompt",prompt]
         result=subprocess.run(command, check=True, capture_output=True, text=True)

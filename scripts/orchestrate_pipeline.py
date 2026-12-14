@@ -60,6 +60,13 @@ def automatic_inputs(args: argparse.Namespace) -> None:
     data_root = Path(os.environ.get("BYBIT_BTC_GRID_DATA_DIR", Path.home() / "Library/Application Support/Bybit BTC Unified Grid Trader"))
     source = Path(os.environ.get("BYBIT_BARS_DB", data_root / "bars.sqlite3"))
     snapshot = ROOT / "artifacts/auto-snapshot/bars.sqlite3"
+    if not getattr(args, "execute", False):
+        args.bars_snapshot = str(source)
+        reports = sorted(data_root.glob("research/staged-backtest-*.json"))
+        latents = sorted((ROOT / "artifacts").glob("neural-jepa-*/latents.jsonl"))
+        if not source.is_file() or not reports or not latents:
+            raise ValueError("automatic mode requires bars.sqlite3, a staged-backtest report, and Neural JEPA latents")
+        args.report = str(reports[-1]); args.latents = str(latents[-1]); return
     snapshot.parent.mkdir(parents=True, exist_ok=True)
     if source.is_file():
         temp = snapshot.with_suffix(".tmp.sqlite3")

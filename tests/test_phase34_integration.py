@@ -19,6 +19,13 @@ def test_deterministic_fixture_inference_writes_manifest(tmp_path):
     assert m["temperature"] == 0 and json.loads(out.read_text())["raw_output"].startswith('{"action"')
     assert json.loads((tmp_path/"inference-manifest.json").read_text())["offline_only"] is True
 
+def test_inference_refuses_existing_output(tmp_path):
+    model=tmp_path/"model"; model.mkdir(); inputs=tmp_path/"inputs"; inputs.write_text(json.dumps({"prompt":"x"})+"\n")
+    output=tmp_path/"out"; output.write_text("old")
+    try: infer(model, inputs, output)
+    except ValueError as exc: assert "output" in str(exc)
+    else: raise AssertionError("existing output accepted")
+
 def test_cli_does_not_require_ml_or_live_dependencies(tmp_path):
     result=subprocess.run([sys.executable, str(Path(__file__).parents[1]/"scripts/local_qwen_inference.py"), "--help"],capture_output=True,text=True)
     assert result.returncode == 0 and "--generator" in result.stdout
