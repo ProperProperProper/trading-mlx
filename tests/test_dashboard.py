@@ -53,6 +53,17 @@ def test_custom_state_path_is_supported(tmp_path):
     assert status["orchestrator"]["current_stage"] == "export"
 
 
+def test_dashboard_ignores_default_state_symlink_outside_root(tmp_path):
+    external = tmp_path.parent / "external-state.json"
+    external.write_text(json.dumps({"status": "running", "current_stage": "external"}))
+    root = tmp_path / "dashboard-root"
+    root.mkdir()
+    (root / "orchestrator-state.json").symlink_to(external)
+    status = collect_status(root)
+    assert status["orchestrator"]["status"] == "unavailable"
+    assert status["orchestrator"]["current_stage"] is None
+
+
 def test_stale_running_state_is_not_reported_as_active(tmp_path):
     state = tmp_path / "orchestrator-state.json"
     state.write_text(json.dumps({"status": "running", "current_stage": "train", "last_run": time.time() - 3600}))

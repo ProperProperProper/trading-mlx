@@ -35,6 +35,49 @@ def test_bars_metadata_is_read_only_and_aggregate(tmp_path):
     assert "payload" not in result["market_events"][0]
 
 
+def test_bars_metadata_rejects_external_symlink(tmp_path):
+    root = tmp_path / "artifacts"
+    root.mkdir()
+    external = tmp_path / "external"
+    external.mkdir()
+    database = external / "bars.sqlite3"
+    with sqlite3.connect(database) as db:
+        db.execute("create table bars(symbol text, tf text, ts integer, o real, h real, l real, c real, v real)")
+    link = root / "bars.sqlite3"
+    link.symlink_to(database)
+    try:
+        bars_metadata(link, root)
+    except ValueError as error:
+        assert "escapes" in str(error)
+    else:
+        raise AssertionError("external SQLite symlink must be rejected")
+
+
+def test_bars_metadata_rejects_unexpected_tables_and_bad_schema(tmp_path):
+    root = tmp_path / "artifacts"
+    root.mkdir()
+    unexpected = root / "bars.sqlite3"
+    with sqlite3.connect(unexpected) as db:
+        db.execute("create table bars(symbol text, tf text, ts integer, o real, h real, l real, c real, v real)")
+        db.execute("create table orders(id integer)")
+    try:
+        bars_metadata(unexpected, root)
+    except ValueError as error:
+        assert "unexpected" in str(error)
+    else:
+        raise AssertionError("SQLite order tables must be rejected")
+
+    unexpected.unlink()
+    with sqlite3.connect(unexpected) as db:
+        db.execute("create table bars(symbol text, tf text, ts integer)")
+    try:
+        bars_metadata(unexpected, root)
+    except ValueError as error:
+        assert "invalid schema" in str(error)
+    else:
+        raise AssertionError("incomplete bars schema must be rejected")
+
+
 def test_http_endpoints_are_read_only(tmp_path):
     (tmp_path / "manifest.json").write_text('{"status":"ok"}')
     server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(tmp_path, None))
@@ -44,6 +87,7 @@ def test_http_endpoints_are_read_only(tmp_path):
         conn.request("GET", "/api/status"); response = conn.getresponse(); assert response.status == 200
         assert json.loads(response.read())["exchange_connected"] is False
         conn.request("POST", "/api/status"); response = conn.getresponse(); assert response.status == 405
+        conn.request("PUT", "/api/status"); response = conn.getresponse(); assert response.status == 405
         conn.request("GET", "/api/unknown"); response = conn.getresponse(); assert response.status == 404
     finally:
         server.shutdown(); server.server_close(); thread.join(timeout=2)

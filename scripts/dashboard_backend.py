@@ -100,7 +100,8 @@ def bars_metadata(database: str | Path, root: str | Path) -> dict[str, Any]:
             raise ValueError("bars table is required")
         if not tables <= {"bars", "market_events", "sqlite_sequence"}:
             raise ValueError("bars snapshot contains unexpected tables")
-        if not {row[1] for row in con.execute("pragma table_info(bars)")} >= {"symbol", "tf", "ts"}:
+        required_bars_columns = {"symbol", "tf", "ts", "o", "h", "l", "c", "v"}
+        if not required_bars_columns <= {row[1] for row in con.execute("pragma table_info(bars)")}:
             raise ValueError("bars table has an invalid schema")
         if "market_events" in tables and not {row[1] for row in con.execute("pragma table_info(market_events)")} >= {"symbol", "kind", "ts"}:
             raise ValueError("market_events table has an invalid schema")
@@ -142,11 +143,25 @@ def make_handler(root: Path, database: Path | None):
                     value = bars_metadata(database, root)
                 else: return self._send(404, {"error": "not_found"})
                 self._send(200, value)
-            except (OSError, ValueError, json.JSONDecodeError, sqlite3.Error) as exc:
-                self._send(400, {"error": str(exc)})
+            except (OSError, ValueError, json.JSONDecodeError, sqlite3.Error):
+                self._send(400, {"error": "request could not be completed"})
 
         def do_POST(self):  # noqa: N802
             self._send(405, {"error": "read_only"})
+
+        def do_PUT(self):  # noqa: N802
+            self._send(405, {"error": "read_only"})
+
+        def do_PATCH(self):  # noqa: N802
+            self._send(405, {"error": "read_only"})
+
+        def do_DELETE(self):  # noqa: N802
+            self._send(405, {"error": "read_only"})
+
+        def do_HEAD(self):  # noqa: N802
+            self.send_response(405)
+            self.send_header("Allow", "GET")
+            self.end_headers()
 
         def log_message(self, *_args):
             return
