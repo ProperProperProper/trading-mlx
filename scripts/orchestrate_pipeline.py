@@ -182,7 +182,16 @@ def stage_fingerprint(stage: Stage) -> dict[str, Any]:
 
 
 def already_complete(stage: Stage, record: dict[str, Any]) -> bool:
-    return record.get("status") == "completed" and record.get("fingerprint") == stage_fingerprint(stage) and all(p.exists() for p in stage.outputs if p.suffix)
+    if record.get("status") != "completed" or record.get("fingerprint") != stage_fingerprint(stage):
+        return False
+    for path in stage.outputs:
+        if path.is_dir():
+            required = (path / "adapter_config.json", path / "adapters.safetensors")
+            if not all(item.is_file() and item.stat().st_size > 0 for item in required):
+                return False
+        elif not path.is_file() or path.stat().st_size == 0:
+            return False
+    return True
 
 
 def run_pipeline(args: argparse.Namespace, runner: Callable[..., Any] = subprocess.run) -> dict[str, Any]:
