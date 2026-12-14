@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import time
+import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -50,6 +51,30 @@ def safe_output(path: Path) -> Path:
     if any(term in str(path).lower() for term in FORBIDDEN):
         raise ValueError(f"output contains forbidden live/paper/order path: {path}")
     return path
+
+def automatic_inputs(args: argparse.Namespace) -> None:
+    if not getattr(args, "auto", False):
+        return
+    data_root = Path(os.environ.get("BYBIT_BTC_GRID_DATA_DIR", Path.home() / "Library/Application Support/Bybit BTC Unified Grid Trader"))
+    source = Path(os.environ.get("BYBIT_BARS_DB", data_root / "bars.sqlite3"))
+    snapshot = ROOT / "artifacts/auto-snapshot/bars.sqlite3"
+    snapshot.parent.mkdir(parents=True, exist_ok=True)
+    if source.is_file():
+        temp = snapshot.with_suffix(".tmp.sqlite3")
+        source_db = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
+        target_db = sqlite3.connect(temp)
+        try:
+            source_db.backup(target_db)
+        finally:
+            target_db.close(); source_db.close()
+        temp.replace(snapshot)
+    reports = sorted(data_root.glob("research/staged-backtest-*.json"))
+    latents = sorted((ROOT / "artifacts").glob("neural-jepa-*/latents.jsonl"))
+    if not snapshot.is_file() or not reports or not latents:
+        raise ValueError("automatic mode requires bars.sqlite3, a staged-backtest report, and Neural JEPA latents")
+    args.bars_snapshot = str(snapshot)
+    args.report = str(reports[-1])
+    args.latents = str(latents[-1])
 
 
 def output_hashes(paths: list[Path]) -> dict[str, str]:
@@ -130,6 +155,7 @@ def already_complete(stage: Stage, record: dict[str, Any]) -> bool:
 
 
 def run_pipeline(args: argparse.Namespace, runner: Callable[..., Any] = subprocess.run) -> dict[str, Any]:
+    automatic_inputs(args)
     stages = build_stages(args)
     state_file = state_path(Path(args.state))
     state = load_state(state_file)
@@ -175,9 +201,10 @@ def run_pipeline(args: argparse.Namespace, runner: Callable[..., Any] = subproce
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Offline trading-mlx pipeline orchestrator")
-    parser.add_argument("--bars-snapshot", required=True)
-    parser.add_argument("--report", required=True)
-    parser.add_argument("--latents", required=True)
+    parser.add_argument("--auto", action="store_true", help="discover approved local BYBIT source/report/latents and refresh a read-only snapshot")
+    parser.add_argument("--bars-snapshot")
+    parser.add_argument("--report")
+    parser.add_argument("--latents")
     parser.add_argument("--labels", default=str(ROOT / "source-export/bybit_decisions.jsonl"))
     parser.add_argument("--output-dir", default=str(ROOT / "data"))
     parser.add_argument("--state", default=str(ROOT / "artifacts/orchestrator-state.json"))
@@ -188,6 +215,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--watch", action="store_true", help="repeat execution after each interval; requires --execute")
     parser.add_argument("--interval", type=float, default=300.0, help="seconds between watch cycles")
     args = parser.parse_args(argv)
+    if not args.auto and not all((args.bars_snapshot, args.report, args.latents)):
+        parser.error("--bars-snapshot, --report, and --latents are required unless --auto is used")
     if args.retries < 0 or args.retry_delay < 0 or args.interval <= 0:
         parser.error("retries/retry-delay must be non-negative and interval must be positive")
     if args.watch and not args.execute:
