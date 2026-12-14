@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 import sqlite3
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -77,15 +78,27 @@ def validate_bars_snapshot(path: Path) -> None:
 def validate_standalone_labels(path: Path, refinements: Path) -> None:
     count = 0
     seen = set()
+    def timestamp(value: Any) -> float:
+        if isinstance(value, bool): raise ValueError("boolean timestamp")
+        if isinstance(value, (int, float)): return float(value)
+        if isinstance(value, str):
+            try: return float(value.strip())
+            except ValueError:
+                try: return datetime.fromisoformat(value.strip().replace("Z", "+00:00")).astimezone(timezone.utc).timestamp()
+                except ValueError as error: raise ValueError("invalid timestamp") from error
+        raise ValueError("invalid timestamp")
     for line in path.read_text().splitlines():
         if not line.strip(): continue
         row = json.loads(line)
-        if not isinstance(row, dict) or row.get("schema_version") != "bybit-trading-mlx-decision-v1" or not isinstance(row.get("decision_ts"), (int, float)) or isinstance(row.get("decision_ts"), bool) or not isinstance(row.get("label"), dict):
+        if not isinstance(row, dict) or row.get("schema_version") != "bybit-trading-mlx-decision-v1" or "decision_ts" not in row or not isinstance(row.get("label"), dict):
             raise ValueError(f"invalid standalone labels file: {path}")
+        try: decision_ts = timestamp(row["decision_ts"])
+        except ValueError as error: raise ValueError(f"invalid standalone label timestamp: {path}") from error
         if row["label"].get("action") not in {"LONG", "SHORT", "HOLD"}:
             raise ValueError(f"invalid standalone label action: {path}")
-        if row["decision_ts"] in seen: raise ValueError(f"duplicate standalone label decision timestamp: {path}")
-        seen.add(row["decision_ts"])
+        key = (row.get("symbol", "BTCUSDT"), row.get("venue", "BYBIT"), row.get("timeframe", "4m"), decision_ts)
+        if key in seen: raise ValueError(f"duplicate standalone label decision key: {path}")
+        seen.add(key)
         count += 1
     if not count: raise ValueError(f"standalone labels file is empty: {path}")
     value = json.loads(refinements.read_text())
@@ -204,6 +217,8 @@ def build_stages(args: argparse.Namespace) -> list[Stage]:
         if provided_labels and provided_refinements:
             label_source = safe_input(Path(provided_labels), "standalone labels")
             refinement_source = safe_input(Path(provided_refinements), "standalone refinements")
+            if refinement_source == label_source:
+                raise ValueError("refinement source must differ from label source")
             validate_standalone_labels(label_source, refinement_source)
             if label_source.resolve() == Path(args.labels).resolve():
                 raise ValueError("label source and label output must be different files")

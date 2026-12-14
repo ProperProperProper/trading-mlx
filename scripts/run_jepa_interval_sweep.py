@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from offline_env import offline_environment
 
 def parse_timeframe(value: str) -> int:
     text = str(value).strip().lower()
@@ -96,7 +97,7 @@ def main(argv=None) -> int:
                    "--horizon", str(args.horizon), "--seed", str(args.seed),
                    "--batch-size", str(args.batch_size), "--learning-rate", str(args.learning_rate),
                    "--ema-decay", str(args.ema_decay), "--symbol", args.symbol]
-        subprocess.run(command, check=True)
+        subprocess.run(command, check=True, env=offline_environment())
     return 0
 
 

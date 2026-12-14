@@ -469,7 +469,7 @@ python3 scripts/dashboard.py --root . --bars-db /path/to/copied/bars.sqlite3
 
 Open `http://127.0.0.1:8765`. It auto-refreshes JEPA, dataset, refinement,
 evaluation, adapter, recompilation, and safe bars metadata. Do not substitute
-`mlx_lm.server` or any BYBIT application server for this dashboard.
+`mlx_lm.server` or any external trading application server for this dashboard.
 
 The dashboard displays evaluator outputs:
 
