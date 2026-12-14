@@ -70,6 +70,9 @@ def validate_candidate(row: dict[str, Any], risk_lambda: float) -> dict[str, Any
 def ingest(input_path: str | Path, output_path: str | Path, risk_lambda: float = 1.0) -> dict[str, Any]:
     if not math.isfinite(risk_lambda) or risk_lambda < 0: raise ValueError("lambda must be finite and nonnegative")
     rows = [validate_candidate(row, risk_lambda) for row in _records(Path(input_path))]
+    ids = [row["candidate_id"] for row in rows]
+    if len(ids) != len(set(ids)):
+        raise ValueError("duplicate candidate_id")
     rows.sort(key=lambda row: (-(row["reward_metadata"]["reward"]), row["candidate_id"]))
     output = Path(output_path); output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text("".join(json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n" for row in rows))

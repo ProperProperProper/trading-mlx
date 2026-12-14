@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Safely plan or execute an offline MLX adapter fusion."""
 from __future__ import annotations
-import argparse, hashlib, importlib.metadata, json, os, shlex, subprocess, sys
+import argparse, hashlib, importlib.metadata, json, os, shlex, shutil, subprocess, sys
 import re
 from pathlib import Path
 from offline_env import offline_environment
 
 FORBIDDEN = ("runtime", "paper", "live", "order", "execution", "state.sqlite", "fallback")
-FUSER = os.environ.get("MLX_FUSE_BIN", "/Users/local.local/.local/bin/mlx_lm.fuse")
+FUSER = os.environ.get("MLX_FUSE_BIN") or shutil.which("mlx_lm.fuse") or "mlx_lm.fuse"
 
 def reject_path(path: Path, output=False):
     if any(term in str(path).lower() for term in FORBIDDEN): raise ValueError(f"refusing runtime/paper/live/order path: {path}")
