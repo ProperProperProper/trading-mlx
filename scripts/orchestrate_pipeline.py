@@ -356,7 +356,7 @@ def run_pipeline(args: argparse.Namespace, runner: Callable[..., Any] = subproce
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Offline trading-mlx pipeline orchestrator")
-    parser.add_argument("--auto", action="store_true", help="discover approved local BYBIT source/report/latents and refresh a read-only snapshot")
+    parser.add_argument("--auto", action="store_true", help="use explicitly supplied copied offline inputs and refresh a read-only snapshot")
     parser.add_argument("--bars-snapshot")
     parser.add_argument("--report")
     parser.add_argument("--latents")
