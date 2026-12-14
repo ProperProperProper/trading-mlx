@@ -106,6 +106,8 @@ def main(argv=None):
     p.add_argument("--bars-db", type=Path)
     p.add_argument("--state", "--orchestrator-state", dest="state", type=Path)
     args = p.parse_args(argv)
+    if args.host not in {"127.0.0.1", "localhost", "::1"}:
+        p.error("dashboard is local-only; host must be loopback")
     root = args.root.resolve()
     def contained(path: Path | None) -> Path | None:
         if path is None: return None

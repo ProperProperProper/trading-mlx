@@ -30,6 +30,8 @@ def main():
         if len(bar_map) != len(bs): raise ValueError("duplicate historical bar timestamp")
         decision_keys = [key(d) for d in ds]
         if len(set(decision_keys)) != len(decision_keys): raise ValueError("duplicate decision timestamp")
+        missing = [item[-1] for item in decision_keys if item not in bar_map]
+        if missing: raise ValueError(f"no historical bar for decision timestamp: {missing[0]}")
     except ValueError as error:
         raise SystemExit(str(error))
     equity=a.initial_equity; cost=(2*a.fee_bps+2*a.slippage_bps+a.funding_bps)/10000; trades=[]
@@ -39,8 +41,7 @@ def main():
         size = d.get("size_pct")
         if isinstance(size, bool) or not isinstance(size, (int, float)) or not math.isfinite(size) or not 0 <= size <= 100:
             raise SystemExit("non-HOLD decisions require finite size_pct between 0 and 100")
-        bar = bar_map.get(decision_key)
-        if bar is None: raise SystemExit(f"no historical bar for decision timestamp: {decision_key[-1]}")
+        bar = bar_map[decision_key]
         if not all(k in bar for k in ("entry","exit")): raise SystemExit("bars require entry and exit prices")
         entry,exit=float(bar["entry"]),float(bar["exit"])
         if entry<=0 or exit<=0: raise SystemExit("bar prices must be positive")
