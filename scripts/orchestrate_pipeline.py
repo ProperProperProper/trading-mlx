@@ -187,6 +187,7 @@ def run_pipeline(args: argparse.Namespace, runner: Callable[..., Any] = subproce
             continue
         record = {"status": "running", "fingerprint": fingerprint, "attempts": 0, "command": stage.command}
         state["stages"][stage.name] = record
+        state["current_stage"] = stage.name
         save_state(state_file, state)
         last_error = None
         for attempt in range(1, args.retries + 2):
@@ -194,6 +195,7 @@ def run_pipeline(args: argparse.Namespace, runner: Callable[..., Any] = subproce
             try:
                 runner(stage.command, cwd=ROOT, check=True)
                 record.update({"status": "completed", "outputs": output_hashes(stage.outputs), "completed_at": time.time()})
+                state["current_stage"] = None
                 save_state(state_file, state)
                 break
             except (OSError, subprocess.CalledProcessError) as exc:
@@ -204,7 +206,7 @@ def run_pipeline(args: argparse.Namespace, runner: Callable[..., Any] = subproce
                     time.sleep(args.retry_delay)
         else:
             record["status"] = "failed"
-            state.update({"status": "failed", "errors": [f"stage {stage.name} failed: {last_error}"], "next_action": "review_failed_stage"})
+            state.update({"status": "failed", "current_stage": stage.name, "errors": [f"stage {stage.name} failed: {last_error}"], "next_action": "review_failed_stage"})
             save_state(state_file, state)
             raise RuntimeError(f"stage {stage.name} failed: {last_error}")
     if args.execute:
