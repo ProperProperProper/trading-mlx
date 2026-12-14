@@ -111,10 +111,10 @@ def automatic_inputs(args: argparse.Namespace) -> None:
     snapshot = ROOT / "artifacts/auto-snapshot/bars.sqlite3"
     if not getattr(args, "execute", False):
         args.bars_snapshot = str(source)
-        latents = sorted((ROOT / "artifacts").glob("neural-jepa-*/latents.jsonl"))
+        latents = [Path(args.latents)] if getattr(args, "latents", None) else sorted((ROOT / "artifacts").glob("neural-jepa-*/latents.jsonl"))
         if not source.is_file() or not report_path.is_file() or not latents:
             raise ValueError("standalone automatic mode requires copied bars, report, and Neural JEPA latents")
-        args.report = str(report_path); args.latents = str(latents[-1]); return
+        args.report = str(report_path); args.latents = str(safe_input(latents[-1], "standalone latents")); return
     snapshot.parent.mkdir(parents=True, exist_ok=True)
     if source.is_file():
         temp = snapshot.with_suffix(".tmp.sqlite3")
@@ -125,12 +125,12 @@ def automatic_inputs(args: argparse.Namespace) -> None:
         finally:
             target_db.close(); source_db.close()
         temp.replace(snapshot)
-    latents = sorted((ROOT / "artifacts").glob("neural-jepa-*/latents.jsonl"))
+    latents = [Path(args.latents)] if getattr(args, "latents", None) else sorted((ROOT / "artifacts").glob("neural-jepa-*/latents.jsonl"))
     if not snapshot.is_file() or not report_path.is_file() or not latents:
         raise ValueError("standalone automatic mode requires copied bars, report, and Neural JEPA latents")
     args.bars_snapshot = str(snapshot)
     args.report = str(report_path)
-    args.latents = str(latents[-1])
+    args.latents = str(safe_input(latents[-1], "standalone latents"))
 
 
 def output_hashes(paths: list[Path]) -> dict[str, str]:
@@ -199,7 +199,7 @@ def build_stages(args: argparse.Namespace) -> list[Stage]:
             refinement_source = safe_input(Path(provided_refinements), "standalone refinements")
             validate_standalone_labels(label_source, refinement_source)
     if auto:
-        latents = neural_output / "latents.jsonl"
+        latents = Path(args.latents) if getattr(args, "latents", None) else neural_output / "latents.jsonl"
     else:
         latents = safe_input(latents_path, "neural latents")
     output = safe_output(Path(args.output_dir).resolve())
@@ -273,7 +273,7 @@ def run_pipeline(args: argparse.Namespace, runner: Callable[..., Any] = subproce
     stages = build_stages(args)
     state_file = state_path(Path(args.state))
     state = load_state(state_file)
-    effective_latents = ROOT / "artifacts/auto-neural-jepa/latents.jsonl" if getattr(args, "auto", False) else Path(args.latents)
+    effective_latents = Path(args.latents)
     capability_config = {
         name: str(Path(getattr(args, name)).resolve())
         for name in ("model_output", "baseline_output", "refined_output", "canonical_jepa", "strategy_labels", "metadata")
@@ -365,7 +365,10 @@ def main(argv: list[str] | None = None) -> int:
     lock = FileLock(state_path(Path(args.state).with_suffix(Path(args.state).suffix + ".lock")))
     while True:
         with lock if args.execute else _NullContext():
-            print(json.dumps(run_pipeline(args), indent=2, sort_keys=True))
+            try:
+                print(json.dumps(run_pipeline(args), indent=2, sort_keys=True))
+            except ValueError as exc:
+                parser.error(str(exc))
         if not args.watch:
             break
         time.sleep(args.interval)
