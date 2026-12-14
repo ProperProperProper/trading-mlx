@@ -128,6 +128,8 @@ def evaluate(model_output, baseline_output, refined_output, canonical_jepa, stra
             raise ValueError("capability inputs must consistently carry decision timestamps")
         sources = {index: item for index, item in enumerate(labels)}
         output_maps = {name: {index: item for index, item in enumerate(values)} for name, values in (("model", model), ("baseline", baseline), ("refined", refined))}
+        for value in model + baseline + refined:
+            decision(value)
     else:
         for value in model + baseline + refined:
             decision(value)

@@ -90,7 +90,17 @@ def automatic_inputs(args: argparse.Namespace) -> None:
 
 
 def output_hashes(paths: list[Path]) -> dict[str, str]:
-    return {str(path): sha256(path) for path in paths if path.is_file()}
+    hashes = {}
+    for path in paths:
+        if path.is_file():
+            hashes[str(path)] = sha256(path)
+        elif path.is_dir():
+            digest = hashlib.sha256()
+            for child in sorted(p for p in path.rglob("*") if p.is_file()):
+                digest.update(str(child.relative_to(path)).encode())
+                digest.update(sha256(child).encode())
+            hashes[str(path)] = f"sha256:{digest.hexdigest()}"
+    return hashes
 
 
 class FileLock:
@@ -191,6 +201,9 @@ def already_complete(stage: Stage, record: dict[str, Any]) -> bool:
                 return False
         elif not path.is_file() or path.stat().st_size == 0:
             return False
+    recorded = record.get("outputs")
+    if recorded and recorded != output_hashes(stage.outputs):
+        return False
     return True
 
 
