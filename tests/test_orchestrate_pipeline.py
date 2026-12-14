@@ -12,12 +12,14 @@ def fixture(tmp_path):
     bars = tmp_path / "bars.sqlite3"; bars.write_bytes(b"bars")
     report = tmp_path / "report.json"; report.write_text("{}")
     latents = tmp_path / "latents.jsonl"; latents.write_text("{}\n")
+    (tmp_path / "input.jsonl").write_text(json.dumps({"schema_version":"bybit-trading-mlx-decision-v1","decision_ts":1,"label":{"action":"HOLD"}})+"\n")
+    (tmp_path / "ref.json").write_text("[]")
     return bars, report, latents
 
 
 def test_dry_run_is_dependency_ordered_and_does_not_write_state(tmp_path):
     bars, report, latents = fixture(tmp_path)
-    args = type("Args", (), {"bars_snapshot": str(bars), "report": str(report), "latents": str(latents), "labels": str(tmp_path / "labels.jsonl"), "output_dir": str(tmp_path / "data"), "state": str(tmp_path / "state.json"), "train": False, "execute": False, "retries": 0, "retry_delay": 0.0})()
+    args = type("Args", (), {"bars_snapshot": str(bars), "report": str(report), "latents": str(latents), "labels": str(tmp_path / "labels.jsonl"), "label_source": str(tmp_path / "input.jsonl"), "refinements_source": str(tmp_path / "ref.json"), "output_dir": str(tmp_path / "data"), "state": str(tmp_path / "state.json"), "train": False, "execute": False, "retries": 0, "retry_delay": 0.0})()
     result = op.run_pipeline(args, runner=lambda *a, **k: (_ for _ in ()).throw(AssertionError("dry-run executed")))
     assert [row["stage"] for row in result["stages"]] == ["labels", "prepare", "validate"]
     assert not Path(args.state).exists()
@@ -32,7 +34,7 @@ def test_capability_stage_is_wired_after_validation(tmp_path, monkeypatch):
     values = {}
     for name in ("model_output", "baseline_output", "refined_output", "canonical_jepa", "strategy_labels", "metadata"):
         values[name] = tmp_path / f"{name}.jsonl"; values[name].write_text("{}\n")
-    args = type("Args", (), {"bars_snapshot": str(bars), "report": str(report), "latents": str(latents), "labels": str(tmp_path / "labels.jsonl"), "output_dir": str(tmp_path / "data"), "state": str(tmp_path / "state.json"), "train": False, "execute": False, "retries": 0, "retry_delay": 0.0, "evaluation_dir": str(tmp_path / "evaluation"), **{name: str(path) for name, path in values.items()}})()
+    args = type("Args", (), {"bars_snapshot": str(bars), "report": str(report), "latents": str(latents), "labels": str(tmp_path / "labels.jsonl"), "label_source": str(tmp_path / "input.jsonl"), "refinements_source": str(tmp_path / "ref.json"), "output_dir": str(tmp_path / "data"), "state": str(tmp_path / "state.json"), "train": False, "execute": False, "retries": 0, "retry_delay": 0.0, "evaluation_dir": str(tmp_path / "evaluation"), **{name: str(path) for name, path in values.items()}})()
     result = op.run_pipeline(args, runner=lambda *a, **k: (_ for _ in ()).throw(AssertionError("dry-run executed")))
     assert [row["stage"] for row in result["stages"]][-1] == "capability_evaluation"
 
@@ -47,7 +49,7 @@ def test_execute_resumes_and_hashes_state(tmp_path, monkeypatch):
     for name in op.OFFLINE_SCRIPTS:
         path = tmp_path / f"{name}.script"; path.write_text("x"); scripts[name] = path
     monkeypatch.setattr(op, "OFFLINE_SCRIPTS", scripts)
-    args = type("Args", (), {"bars_snapshot": str(bars), "report": str(report), "latents": str(latents), "labels": str(labels), "output_dir": str(data), "state": str(tmp_path / "state.json"), "train": False, "execute": True, "retries": 0, "retry_delay": 0.0})()
+    args = type("Args", (), {"bars_snapshot": str(bars), "report": str(report), "latents": str(latents), "labels": str(labels), "label_source": str(tmp_path / "input.jsonl"), "refinements_source": str(tmp_path / "ref.json"), "output_dir": str(data), "state": str(tmp_path / "state.json"), "train": False, "execute": True, "retries": 0, "retry_delay": 0.0})()
     calls = []
     def runner(command, **kwargs):
         calls.append(command)
@@ -63,7 +65,7 @@ def test_forbidden_snapshot_is_rejected(tmp_path):
     bad = tmp_path / "paper-bars.sqlite3"; bad.write_bytes(b"x")
     report = tmp_path / "report.json"; report.write_text("{}")
     latents = tmp_path / "latents.jsonl"; latents.write_text("{}\n")
-    args = type("Args", (), {"bars_snapshot": str(bad), "report": str(report), "latents": str(latents), "labels": str(tmp_path / "labels"), "output_dir": str(tmp_path / "data"), "state": str(tmp_path / "state"), "train": False, "execute": False, "retries": 0, "retry_delay": 0.0})()
+    args = type("Args", (), {"bars_snapshot": str(bad), "report": str(report), "latents": str(latents), "labels": str(tmp_path / "labels"), "label_source": str(tmp_path / "input.jsonl"), "refinements_source": str(tmp_path / "ref.json"), "output_dir": str(tmp_path / "data"), "state": str(tmp_path / "state"), "train": False, "execute": False, "retries": 0, "retry_delay": 0.0})()
     try:
         op.build_stages(args)
     except ValueError as exc:
@@ -98,7 +100,7 @@ def test_failed_stage_persists_failed_global_state(tmp_path, monkeypatch):
     for name in op.OFFLINE_SCRIPTS:
         path = tmp_path / f"{name}.script"; path.write_text("x"); scripts[name] = path
     monkeypatch.setattr(op, "OFFLINE_SCRIPTS", scripts)
-    args = type("Args", (), {"bars_snapshot": str(bars), "report": str(report), "latents": str(latents), "labels": str(tmp_path / "labels.jsonl"), "output_dir": str(tmp_path / "data"), "state": str(tmp_path / "state.json"), "train": False, "execute": True, "retries": 0, "retry_delay": 0.0})()
+    args = type("Args", (), {"bars_snapshot": str(bars), "report": str(report), "latents": str(latents), "labels": str(tmp_path / "labels.jsonl"), "label_source": str(tmp_path / "input.jsonl"), "refinements_source": str(tmp_path / "ref.json"), "output_dir": str(tmp_path / "data"), "state": str(tmp_path / "state.json"), "train": False, "execute": True, "retries": 0, "retry_delay": 0.0})()
     def fail(*_args, **_kwargs): raise subprocess.CalledProcessError(1, ["fixture"])
     try: op.run_pipeline(args, runner=fail)
     except RuntimeError: pass

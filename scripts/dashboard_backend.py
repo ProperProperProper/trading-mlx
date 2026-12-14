@@ -98,6 +98,8 @@ def bars_metadata(database: str | Path) -> dict[str, Any]:
         tables = {row[0] for row in con.execute("select name from sqlite_master where type='table'")}
         if "bars" not in tables:
             raise ValueError("bars table is required")
+        if not tables <= {"bars", "market_events", "sqlite_sequence"}:
+            raise ValueError("bars snapshot contains unexpected tables")
         groups = con.execute(
             "select symbol, tf, count(*), min(ts), max(ts) from bars group by symbol, tf order by symbol, tf"
         ).fetchall()

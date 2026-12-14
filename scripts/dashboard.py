@@ -98,7 +98,14 @@ def main(argv=None):
     p.add_argument("--bars-db", type=Path)
     p.add_argument("--state", "--orchestrator-state", dest="state", type=Path)
     args = p.parse_args(argv)
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(args.root.resolve(), args.bars_db.resolve() if args.bars_db else None, args.state.resolve() if args.state else None))
+    root = args.root.resolve()
+    def contained(path: Path | None) -> Path | None:
+        if path is None: return None
+        resolved = path.resolve()
+        if resolved != root and root not in resolved.parents:
+            p.error(f"path must be inside dashboard root: {path}")
+        return resolved
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(root, contained(args.bars_db), contained(args.state)))
     print(f"Read-only dashboard: http://{args.host}:{server.server_address[1]}")
     try: server.serve_forever()
     except KeyboardInterrupt: pass
