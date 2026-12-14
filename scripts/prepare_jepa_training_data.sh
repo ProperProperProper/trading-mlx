@@ -27,11 +27,11 @@ if [[ -z "$REFINEMENTS" ]]; then REFINEMENTS="${LABELS}.refinements.json"; fi
 RISK_TARGETS="$(mktemp -d)/risk-targets.jsonl"
 trap 'rm -f "$RISK_TARGETS"' EXIT
 "$PYTHON" "$ROOT/scripts/prepare_risk_targets.py" --input "$REFINEMENTS" --output "$RISK_TARGETS" >/dev/null
-"$PYTHON" - "$ROOT" "$LATENTS" "$LABELS" "$OUT" "$BARS" "$DRY" <<'PY'
-import hashlib,json,sqlite3,subprocess,sys,tempfile
+"$PYTHON" - "$ROOT" "$LATENTS" "$LABELS" "$OUT" "$BARS" "$DRY" "$RISK_TARGETS" "$REFINEMENTS" <<'PY'
+import hashlib,json,math,sqlite3,subprocess,sys,tempfile
 from datetime import datetime
 from pathlib import Path
-root,latent_path,label_path,out,bars,dry=sys.argv[1:]
+root,latent_path,label_path,out,bars,dry,risk_targets_path,refinements_path=sys.argv[1:]
 dry = dry == "1"
 def read(p): return [json.loads(x) for x in Path(p).read_text().splitlines() if x.strip()]
 lat,lab=read(latent_path),read(label_path)
@@ -41,10 +41,23 @@ def bad(x):
  if isinstance(x,list): return any(bad(v) for v in x)
  return isinstance(x,str) and any(s in x.lower() for s in ("paper","live","order_id","exchange_order"))
 if any(bad(x) for x in lat+lab): raise SystemExit("paper/live/order content rejected")
-def key(x): return (x.get("symbol","BTCUSDT"),x.get("venue","BYBIT"),x.get("timeframe","4m"),epoch(x.get("decision_ts",x.get("decision_at"))))
 def epoch(x):
- if isinstance(x,(int,float)): return float(x)
- return datetime.fromisoformat(str(x).replace("Z","+00:00")).timestamp()
+ if isinstance(x,bool) or x is None: raise ValueError("missing or invalid timestamp")
+ if isinstance(x,(int,float)):
+  value=float(x)
+  if not math.isfinite(value): raise ValueError("timestamp must be finite")
+  return value
+ if isinstance(x,str):
+  try:
+   value=float(x)
+   if math.isfinite(value): return value
+  except ValueError: pass
+  parsed=datetime.fromisoformat(x.replace("Z","+00:00"))
+  if parsed.tzinfo is None: raise ValueError("timestamp must include timezone")
+  return parsed.timestamp()
+ raise ValueError("invalid timestamp")
+def key(x):
+ return (x.get("symbol","BTCUSDT"),x.get("venue","BYBIT"),x.get("timeframe","4m"),epoch(x.get("decision_ts",x.get("decision_at"))))
 lk={key(x):x for x in lat}; yk={key(x):x for x in lab}
 if len(lk)!=len(lat) or len(yk)!=len(lab): raise SystemExit("duplicate decision key")
 # The neural exporter may include warmup/unscored windows. Restrict the final
@@ -57,6 +70,15 @@ split_by_key={k:("train" if i<cut_train else "valid" if i<cut_valid else "test")
 if set(yk)-set(lk): raise SystemExit(f"missing neural latent coverage: {len(set(yk)-set(lk))}")
 lat=[dict(lk[k], split=split_by_key[k]) for k in ordered]
 lk={key(x):x for x in lat}
+refinement_bytes=Path(refinements_path).read_bytes()
+risk_target_bytes=Path(risk_targets_path).read_bytes()
+risk_targets=read(risk_targets_path)
+if not risk_targets: raise SystemExit("empty risk-target artifact")
+for target in risk_targets:
+ if target.get("objective_metadata",{}).get("schema") != "trading-mlx.risk-targets.v1":
+  raise SystemExit("invalid risk-target provenance")
+refinements_sha256=hashlib.sha256(refinement_bytes).hexdigest()
+risk_targets_sha256=hashlib.sha256(risk_target_bytes).hexdigest()
 for x in lab:
  if x.get("schema_version")!="bybit-trading-mlx-decision-v1" or not isinstance(x.get("label"),dict): raise SystemExit("labels must be BYBIT per-decision records")
  if set(("action","size_pct","stop_loss_pct","take_profit_pct","rationale"))-set(x["label"]): raise SystemExit("incomplete explicit label")
@@ -76,13 +98,15 @@ with tempfile.TemporaryDirectory() as td:
  for split in ("train","valid","test"):
   mp=Path(td)/f"{split}.metadata.jsonl"; rows=[]
   for line in mp.read_text().splitlines():
-   m=json.loads(line); t=m["decision_at"]; src=next((x for x in lab if abs(epoch(x.get("decision_ts",x.get("decision_at")))-epoch(t)) < 1e-9),None)
-   if src is None: raise SystemExit("cannot attribute joined row to label source")
+   m=json.loads(line); t=m["decision_at"]
+   candidates=[x for x in lab if key(x)==(m["symbol"],m["venue"],m["timeframe"],epoch(t))]
+   if len(candidates)!=1: raise SystemExit("cannot uniquely attribute joined row to label source")
+   src=candidates[0]
    z=lk[key(src)]; prov=src.get("provenance",{})
    m.update({"episode_id":src.get("episode_id",f"{m['symbol']}-{m['timeframe']}-{t}"),"feature_event_at":z.get("event_at",z.get("available_at",t)),"feature_available_at":z.get("available_at",z.get("available_ts",t)),"label_horizon_end":src.get("label_horizon_end_ts",src.get("label_horizon_end")),"source_record_hash":hashlib.sha256(json.dumps(src,sort_keys=True).encode()).hexdigest(),"exporter_schema":src["schema_version"],"causal_provenance":prov})
    rows.append(m)
   mp.write_text("".join(json.dumps(x,sort_keys=True)+"\n" for x in rows))
- man={"schema":"trading-mlx.dataset.v2","counts":{},"output_sha256":{},"metadata_sha256":{},"phase":"2.75","strict_bybit_per_decision":True}
+ man={"schema":"trading-mlx.dataset.v2","counts":{},"output_sha256":{},"metadata_sha256":{},"phase":"2.75","strict_bybit_per_decision":True,"refinement_provenance":{"schema":"trading-mlx.custom-refinement.v1","sha256":refinements_sha256,"candidate_count":len(risk_targets),"risk_targets_schema":"trading-mlx.risk-targets.v1","risk_targets_sha256":risk_targets_sha256,"risk_lambda":risk_targets[0].get("objective_metadata",{}).get("risk_lambda")}}
  for split in ("train","valid","test"):
   op=Path(td)/f"{split}.jsonl"; mp=Path(td)/f"{split}.metadata.jsonl"; man["counts"][split]=sum(1 for _ in op.open()); man["output_sha256"][split]=hashlib.sha256(op.read_bytes()).hexdigest(); man["metadata_sha256"][split]=hashlib.sha256(mp.read_bytes()).hexdigest()
  (Path(td)/"manifest.json").write_text(json.dumps(man,indent=2)+"\n")
