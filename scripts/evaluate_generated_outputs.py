@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import json
 import math
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -80,7 +81,15 @@ def row_key(value: dict[str, Any]) -> tuple:
     timestamp = value.get("decision_ts", value.get("decision_at", value.get("timestamp", value.get("ts"))))
     if timestamp is None:
         raise ValueError("keyed evaluation requires decision_ts/decision_at/timestamp/ts")
-    return (value.get("symbol"), value.get("venue"), value.get("timeframe"), str(timestamp))
+    if isinstance(timestamp, bool): raise ValueError("invalid evaluation timestamp")
+    if isinstance(timestamp, (int, float)):
+        timestamp = float(timestamp)
+        if not math.isfinite(timestamp): raise ValueError("invalid evaluation timestamp")
+    else:
+        parsed = datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
+        if parsed.tzinfo is None: raise ValueError("timestamp must include timezone")
+        timestamp = parsed.timestamp()
+    return (value.get("symbol"), value.get("venue"), value.get("timeframe"), timestamp)
 
 def align_decisions(raw: list[dict[str, Any]], bars: list[dict[str, Any]], name: str) -> list[dict[str, Any]]:
     raw_keyed = any(any(field in row for field in ("decision_ts", "decision_at", "timestamp", "ts")) for row in raw)

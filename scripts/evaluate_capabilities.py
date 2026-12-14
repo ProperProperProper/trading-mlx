@@ -24,8 +24,11 @@ def key(row):
         raise ValueError("invalid decision timestamp")
     if isinstance(value, (int, float)):
         value = float(value)
+        if not math.isfinite(value): raise ValueError("invalid decision timestamp")
     else:
-        value = datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is None: raise ValueError("timestamp must include timezone")
+        value = parsed.timestamp()
     return (row.get("symbol", "BTCUSDT"), row.get("venue", "BYBIT"), row.get("timeframe", "4m"), value)
 
 def decision(row):
@@ -108,7 +111,7 @@ def capability_metrics(values, labels, canonical, metadata):
         "mean_absolute_size_error": sum(abs(a-b) for a,b in zip(sizes, target_sizes)) / len(valid) if valid else 0.0,
         "profitable_outcome_records": sum(x > 0 for x in outcomes),
         "profitable_outcome_coverage": sum(x > 0 for x in outcomes) / len(outcomes) if outcomes else 0.0,
-        "drawdown_attribution": drawdown_attribution(metadata),
+        "shared_drawdown_attribution_reference": drawdown_attribution(metadata),
     }
 def evaluate(model_output, baseline_output, refined_output, canonical_jepa, strategy_labels, metadata, artifact_dir):
     paths=[Path(x) for x in (model_output,baseline_output,refined_output,canonical_jepa,strategy_labels,metadata)]
