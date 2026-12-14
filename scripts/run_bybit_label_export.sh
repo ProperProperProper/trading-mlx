@@ -14,7 +14,7 @@ case "$BARS_DB $REPORT" in *state.sqlite3*|*paper*|*live*|*order*) fail "paper/l
  OUTPUT="$(cd "$(dirname "$OUTPUT")" && pwd)/$(basename "$OUTPUT")"
 mkdir -p "$(dirname "$OUTPUT")"
 cd "$BYBIT_ROOT"
-cargo run -p tr-strategy --example export_offline_decisions -- --bars-db "$BARS_DB" --report "$REPORT" --output "$OUTPUT"
+cargo run --offline -p tr-strategy --example export_offline_decisions -- --bars-db "$BARS_DB" --report "$REPORT" --output "$OUTPUT"
 "${PYTHON:-python3}" - "$OUTPUT" <<'PY'
 import json,sys
 from pathlib import Path

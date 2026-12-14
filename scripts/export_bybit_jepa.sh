@@ -28,6 +28,6 @@ BARS_DB="$(cd "$(dirname "$BARS_DB")" && pwd)/$(basename "$BARS_DB")"
 OUTPUT="$(cd "$(dirname "$OUTPUT")" && pwd)/$(basename "$OUTPUT")"
 
 cd "$BYBIT_ROOT"
-cargo run -p tr-strategy --example export_jepa_dataset -- \
+cargo run --offline -p tr-strategy --example export_jepa_dataset -- \
   --bars-db "$BARS_DB" \
   --output "$OUTPUT"
