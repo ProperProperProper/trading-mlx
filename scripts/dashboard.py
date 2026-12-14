@@ -117,8 +117,8 @@ def make_handler(root: Path, bars_db: Path | None = None, state_path: Path | Non
             try:
                 value = producer()
                 status = 200
-            except (OSError, ValueError, json.JSONDecodeError, sqlite3.Error) as error:
-                value = {"error": str(error)}
+            except (OSError, ValueError, json.JSONDecodeError, sqlite3.Error):
+                value = {"error": "request could not be completed"}
                 status = 400
             body = json.dumps(value, sort_keys=True).encode()
             self.send_response(status); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
@@ -134,7 +134,15 @@ def make_handler(root: Path, bars_db: Path | None = None, state_path: Path | Non
                 body = HTML.encode(); self.send_response(200); self.send_header("Content-Type", "text/html; charset=utf-8"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
             else: self.send_error(404)
         def do_POST(self):
-            self.send_error(405, "read-only")
+            self._json(lambda: (_ for _ in ()).throw(ValueError("read-only")))
+        def do_PUT(self):
+            self._json(lambda: (_ for _ in ()).throw(ValueError("read-only")))
+        def do_PATCH(self):
+            self._json(lambda: (_ for _ in ()).throw(ValueError("read-only")))
+        def do_DELETE(self):
+            self._json(lambda: (_ for _ in ()).throw(ValueError("read-only")))
+        def do_HEAD(self):
+            self.send_response(405); self.send_header("Allow", "GET"); self.end_headers()
         def log_message(self, *_): pass
     return Handler
 

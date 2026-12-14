@@ -22,3 +22,11 @@ def test_replay_joins_by_timestamp_not_position(tmp_path):
     b.write_text(json.dumps({"ts":100,"entry":100,"exit":100})+"\n"+json.dumps({"ts":200,"entry":100,"exit":110})+"\n")
     assert run(S/"replay_backtest.py","--decisions",d,"--bars",b,"--output",out,"--fee-bps","0","--slippage-bps","0","--funding-bps","0").returncode==0
     assert json.loads(out.read_text())["total_return"] == pytest.approx(0.01)
+
+def test_replay_rejects_non_object_jsonl_records(tmp_path):
+    d,b=tmp_path/"d",tmp_path/"b"
+    d.write_text("[]\n")
+    b.write_text(json.dumps({"ts":1,"entry":1,"exit":1})+"\n")
+    result = run(S/"replay_backtest.py","--decisions",d,"--bars",b,"--output",tmp_path/"r","--fee-bps","0","--slippage-bps","0","--funding-bps","0")
+    assert result.returncode != 0
+    assert "must be an object" in result.stderr

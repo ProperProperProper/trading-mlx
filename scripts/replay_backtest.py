@@ -3,11 +3,23 @@
 import argparse,json,math
 from pathlib import Path
 from evaluation_keys import record_key as key
-def rows(p): return [json.loads(x) for x in Path(p).read_text().splitlines() if x.strip()]
+def rows(p):
+    result = []
+    for line_no, line in enumerate(Path(p).read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        value = json.loads(line)
+        if not isinstance(value, dict):
+            raise ValueError(f"JSONL record at line {line_no} must be an object")
+        result.append(value)
+    return result
 def main():
     p=argparse.ArgumentParser(); p.add_argument("--decisions",required=True); p.add_argument("--bars",required=True); p.add_argument("--output",required=True); p.add_argument("--fee-bps",type=float,required=True); p.add_argument("--slippage-bps",type=float,required=True); p.add_argument("--funding-bps",type=float,required=True); p.add_argument("--initial-equity",type=float,default=1.0); a=p.parse_args()
     if min(a.fee_bps,a.slippage_bps,a.funding_bps)<0 or a.initial_equity<=0: raise SystemExit("costs must be non-negative and equity positive")
-    ds,bs=rows(a.decisions),rows(a.bars)
+    try:
+        ds,bs=rows(a.decisions),rows(a.bars)
+    except (OSError, json.JSONDecodeError, ValueError) as error:
+        raise SystemExit(f"invalid replay input: {error}")
     if not ds or not bs: raise SystemExit("decisions and historical bars are required")
     try:
         bar_map = {key(b): b for b in bs}
