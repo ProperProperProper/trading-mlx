@@ -25,6 +25,7 @@ OFFLINE_SCRIPTS = {
     "prepare": ROOT / "scripts/prepare_jepa_training_data.sh",
     "validate": ROOT / "scripts/validate_dataset.py",
     "train": ROOT / "scripts/train_models.sh",
+    "neural": ROOT / "scripts/neural_jepa/pipeline.py",
 }
 FORBIDDEN = ("state.sqlite", "paper", "live", "order", "execution", "fallback")
 
@@ -112,16 +113,27 @@ class Stage:
 def build_stages(args: argparse.Namespace) -> list[Stage]:
     bars = safe_input(Path(args.bars_snapshot), "bars snapshot")
     report = safe_input(Path(args.report), "staged report")
-    latents = safe_input(Path(args.latents), "neural latents")
+    latents_path = Path(args.latents) if args.latents else None
+    neural_output = ROOT / "artifacts/auto-neural-jepa"
+    auto = bool(getattr(args, "auto", False))
+    if auto:
+        latents = neural_output / "latents.jsonl"
+    else:
+        latents = safe_input(latents_path, "neural latents")
     output = safe_output(Path(args.output_dir).resolve())
     labels = safe_output(Path(args.labels).resolve())
     data = [output / name for name in ("train.jsonl", "valid.jsonl", "test.jsonl", "manifest.json")]
-    scripts = {name: safe_input(path, f"offline script {name}") for name, path in OFFLINE_SCRIPTS.items()}
-    stages = [
+    scripts = {name: safe_input(path, f"offline script {name}") for name, path in OFFLINE_SCRIPTS.items() if name != "neural" or auto}
+    stages = []
+    if auto:
+        mlx_python = Path(os.environ.get("MLX_PYTHON", "/Users/local.local/.local/share/uv/tools/mlx-lm/bin/python"))
+        mlx_python = safe_input(mlx_python, "MLX Python")
+        stages.append(Stage("neural_jepa", [str(mlx_python), str(scripts["neural"]), "--bars-db", str(bars), "--output-dir", str(neural_output), "--window", "32", "--horizon", "3", "--steps", "1000", "--seed", "42"], [bars, scripts["neural"]], [latents, neural_output / "manifest.json"]))
+    stages.extend([
         Stage("labels", [str(scripts["labels"]), str(bars), str(report), str(labels)], [bars, report, scripts["labels"]], [labels, Path(str(labels) + ".refinements.json")]),
         Stage("prepare", [str(scripts["prepare"]), "--bars-snapshot", str(bars), "--report", str(report), "--labels", str(labels), "--latents", str(latents), "--output-dir", str(output)], [bars, report, labels, latents, scripts["prepare"]], data),
         Stage("validate", [sys.executable, str(scripts["validate"]), "--data-dir", str(output), "--strict"], data + [scripts["validate"]], []),
-    ]
+    ])
     if args.train:
         stages.append(Stage("train", [str(scripts["train"]), "--execute"], data + [scripts["train"]], [ROOT / "adapters-7b-trading", ROOT / "adapters-0.5b-trading"]))
     return stages
