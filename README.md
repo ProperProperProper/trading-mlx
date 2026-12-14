@@ -53,7 +53,7 @@ scripts/evaluate_model.py              Held-out model evaluation
 scripts/evaluate_generated_outputs.py  Offline generated-output replay metrics
 scripts/evaluate_capabilities.py      Canonical JEPA/label/baseline capability gate
 scripts/replay_backtest.py             Offline decision replay
-scripts/dashboard.py                   Local read-only live status dashboard
+scripts/dashboard.py                   Local read-only pipeline status dashboard
 tests/                                 Pipeline and contract tests
 ```
 
@@ -185,7 +185,10 @@ Safety limits enforced by the orchestrator are:
 - `train_models.sh` requires explicit `--execute`;
 - no paper trading, live trading, order submission, or deployment.
 
-The orchestrator itself does not validate a live SQLite connection, run the
+In automatic mode, the orchestrator creates a read-only local snapshot from
+the configured historical bars database before processing it. It does not
+open an exchange connection or submit orders. The orchestrator itself does not
+validate a live SQLite connection, run the
 generated-output evaluator, run recompilation, or start the dashboard. Those
 remain separate gated steps with their own safety checks.
 

@@ -43,7 +43,7 @@ def collect_status(root: str | Path, state_path: str | Path | None = None) -> di
         manifest = _json(candidate)
         if manifest and manifest.get("kind", "").endswith("evaluation"):
             evaluation_dirs.append(candidate)
-    capability_dirs = sorted((root / "evaluation").glob("manifest.json"))
+    capability_dirs = sorted(set((root / "evaluation").glob("manifest.json")) | set((root / "artifacts").glob("**/manifest.json")))
     capability = next((manifest for path in capability_dirs if (manifest := _json(path)) and manifest.get("schema") == "trading-mlx.capability-evaluation.v1"), None)
     recompilation = root / "recompilation-manifest.json"
     adapters = {name: _file_status(root / name / "adapter_config.json") for name in ("adapters-7b-trading", "adapters-0.5b-trading")}

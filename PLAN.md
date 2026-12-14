@@ -595,8 +595,11 @@ run generated-output evaluation, run recompilation, or start the dashboard.
 Those are separate stages and retain their own gates.
 
 The orchestrator must not place orders, paper-trade, connect to an exchange,
-consume live data, modify account state, or deploy a model. It must not use a
-dashboard refresh or an external scheduler as implicit authorization.
+consume a live network feed, modify account state, or deploy a model. Automatic
+mode may read a configured local historical bars database read-only to create
+an immutable snapshot; that source access is not exchange connectivity or
+execution. It must not use a dashboard refresh or an external scheduler as
+implicit authorization.
 
 ### Resume contract
 

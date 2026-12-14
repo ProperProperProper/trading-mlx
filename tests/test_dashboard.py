@@ -65,3 +65,11 @@ def test_dashboard_reports_capability_evaluation(tmp_path):
     (evaluation / "manifest.json").write_text(json.dumps({"schema": "trading-mlx.capability-evaluation.v1", "records": 3}))
     status = collect_status(tmp_path)
     assert status["capability_evaluation"]["status"] == "available"
+
+
+def test_dashboard_discovers_capability_manifest_under_custom_artifacts(tmp_path):
+    evaluation = tmp_path / "artifacts" / "custom-evaluation"
+    evaluation.mkdir(parents=True)
+    (evaluation / "manifest.json").write_text(json.dumps({"schema": "trading-mlx.capability-evaluation.v1", "records": 3}))
+    status = collect_status(tmp_path)
+    assert status["capability_evaluation"]["status"] == "available"
