@@ -57,6 +57,10 @@ def keyed(values, label):
         result[item] = value
     return result
 
+def key_digest(values):
+    keys = sorted(json.dumps(item, sort_keys=True, separators=(",", ":")) for item in values)
+    return "sha256:" + hashlib.sha256("\n".join(keys).encode()).hexdigest()
+
 def action_of(row):
     if row.get("canonical_action") in {"LONG", "SHORT", "HOLD"}:
         return row["canonical_action"]
@@ -146,7 +150,7 @@ def evaluate(model_output, baseline_output, refined_output, canonical_jepa, stra
         raise ValueError("canonical JEPA and metadata coverage differs from strategy labels")
     metrics = {name: capability_metrics(values, sources, canonical_map, metadata_map) for name, values in output_maps.items()}
     metrics["comparison"] = {name: {"action_accuracy_delta_vs_baseline": values["action_accuracy"] - metrics["baseline"]["action_accuracy"], **({"canonical_agreement_delta_vs_baseline": values["canonical_jepa_agreement"] - metrics["baseline"]["canonical_jepa_agreement"]} if isinstance(values["canonical_jepa_agreement"], (int, float)) and isinstance(metrics["baseline"]["canonical_jepa_agreement"], (int, float)) else {})} for name, values in metrics.items() if name in {"model", "refined"}}
-    manifest={"schema":"trading-mlx.capability-evaluation.v1","offline_only":True,"training":False,"records":len(model),"keyed_records":bool(any("decision_ts" in item or "decision_at" in item for item in labels)),"inputs":{str(p):digest(p) for p in paths},"comparisons":{"model_vs_baseline":len(model),"model_vs_refined":len(model)},"metrics":metrics}
+    manifest={"schema":"trading-mlx.capability-evaluation.v1","offline_only":True,"training_run":False,"records":len(model),"keyed_records":bool(any("decision_ts" in item or "decision_at" in item for item in labels)),"key_count":len(sources),"key_digest":key_digest(sources),"inputs":{str(p):digest(p) for p in paths},"comparisons":{"model_vs_baseline":len(model),"model_vs_refined":len(model)},"metrics":metrics}
     out=Path(artifact_dir); out.mkdir(parents=True,exist_ok=True)
     (out/"capability_metrics.json").write_text(json.dumps({"records":len(model),"valid":True,"models":metrics},indent=2,sort_keys=True)+"\n")
     (out/"capability_comparison.json").write_text(json.dumps({**manifest["comparisons"], **metrics["comparison"]},indent=2,sort_keys=True)+"\n")
