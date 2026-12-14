@@ -18,13 +18,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ -n "$OUT" && -n "$LATENTS" ]] || { echo "--latents and --output-dir are required" >&2; exit 2; }
-if [[ -z "$LABELS" && "$SKIP" == 0 ]]; then
-  if [[ -z "$REPORT" && -n "$RESEARCH" ]]; then REPORT="$(find "$RESEARCH" -maxdepth 1 -type f -name 'staged-backtest-*.json' -print | sort | tail -1)"; fi
-  [[ -n "$BARS" && -n "$REPORT" && -r "$REPORT" ]] || { echo "labels require bars snapshot and staged-backtest report" >&2; exit 2; }
-  LABELS="$(mktemp -d)/labels.jsonl"
-  trap 'rm -f "$LABELS"' EXIT
-  "$ROOT/scripts/run_bybit_label_export.sh" "$BARS" "$REPORT" "$LABELS"
-fi
+[[ -n "$LABELS" || "$SKIP" == 1 ]] || { echo "standalone mode requires a pre-exported offline labels file via --labels" >&2; exit 2; }
 [[ -r "$LABELS" && -r "$LATENTS" ]] || { echo "explicit labels and readable neural latents are required" >&2; exit 2; }
 if [[ -z "$REFINEMENTS" ]]; then REFINEMENTS="${LABELS}.refinements.json"; fi
 [[ -r "$REFINEMENTS" ]] || { echo "refined profitable-candidate artifact is required before training: $REFINEMENTS" >&2; exit 2; }
