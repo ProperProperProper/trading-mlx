@@ -101,7 +101,10 @@ def output_hashes(paths: list[Path]) -> dict[str, str]:
                 if not all(item.is_file() and item.stat().st_size > 0 for item in required):
                     continue
             digest = hashlib.sha256()
-            for child in sorted(p for p in path.rglob("*") if p.is_file()):
+            files = sorted(p for p in path.rglob("*") if p.is_file() and p.stat().st_size > 0)
+            if not files:
+                continue
+            for child in files:
                 digest.update(str(child.relative_to(path)).encode())
                 digest.update(sha256(child).encode())
             hashes[str(path)] = f"sha256:{digest.hexdigest()}"
