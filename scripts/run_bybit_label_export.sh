@@ -9,6 +9,9 @@ fail(){ echo "run_bybit_label_export: $*" >&2; exit 2; }
 [[ -r "$REPORT" ]] || fail "staged backtest report is not readable"
 case "$BARS_DB $REPORT" in *state.sqlite3*|*paper*|*live*|*order*) fail "paper/live/order state is forbidden";; esac
 [[ -d "$BYBIT_ROOT" ]] || fail "BYBIT repository not found: $BYBIT_ROOT"
+ BARS_DB="$(cd "$(dirname "$BARS_DB")" && pwd)/$(basename "$BARS_DB")"
+ REPORT="$(cd "$(dirname "$REPORT")" && pwd)/$(basename "$REPORT")"
+ OUTPUT="$(cd "$(dirname "$OUTPUT")" && pwd)/$(basename "$OUTPUT")"
 mkdir -p "$(dirname "$OUTPUT")"
 cd "$BYBIT_ROOT"
 cargo run -p tr-strategy --example export_offline_decisions -- --bars-db "$BARS_DB" --report "$REPORT" --output "$OUTPUT"

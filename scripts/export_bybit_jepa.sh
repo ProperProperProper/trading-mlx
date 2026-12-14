@@ -24,6 +24,8 @@ if [[ ! -r "$BARS_DB" ]]; then
   echo "bars snapshot is not readable: $BARS_DB" >&2
   exit 1
 fi
+BARS_DB="$(cd "$(dirname "$BARS_DB")" && pwd)/$(basename "$BARS_DB")"
+OUTPUT="$(cd "$(dirname "$OUTPUT")" && pwd)/$(basename "$OUTPUT")"
 
 cd "$BYBIT_ROOT"
 cargo run -p tr-strategy --example export_jepa_dataset -- \
