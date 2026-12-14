@@ -1,5 +1,8 @@
 # Trading-Specific MLX Fine-Tuning Plan
 
+This is a standalone offline workflow: it consumes copied artifacts and never
+opens or invokes a trading-bot workspace.
+
 ## Goal
 Fine-tune a **7B target model** (`mlx-community/Qwen2.5-Coder-7B-Instruct-4bit`) and an aligned **0.5B speculative draft model** (`mlx-community/Qwen2.5-Coder-0.5B-Instruct-4bit`) on Apple Silicon using **JEPA** state representations and historical backtest outcomes. Training and evaluation are strictly offline: JEPA features, historical episodes, and held-out tests only. Paper trading is out of scope.
 
@@ -35,21 +38,20 @@ Gate: environment report exists and commands use supported flags.
 
 ### 1.0 Canonical JEPA integration
 
-The canonical JEPA source is the deterministic Rust implementation in
-`../BYBIT-BTC-Unified-Grid-Trader/crates/strategy/src/jepa.rs`. It computes
-causal features from completed 4-minute candles. `trading-mlx` consumes its
-read-only export; it does not recreate or approximate the encoder in Python.
+`trading-mlx` accepts a copied offline JEPA export as an input artifact. The
+export must be produced outside this repository from completed-candle data;
+this repository does not discover or invoke a strategy implementation.
 
-Create a copied SQLite snapshot of `bars.sqlite3`, then run:
+Place the copied export at a local path and validate it with:
 
 ```sh
-./scripts/export_bybit_jepa.sh /path/to/snapshot/bars.sqlite3 ./source-export/jepa_features.jsonl
+python3 scripts/ingest_offline_labels.py --help
 ```
 
-The exporter reads only `bars`, emits `bybit-jepa-v1` JSONL, and excludes
-`state.sqlite3`, paper state, live fills, and exchange/order paths. Historical
-labels must still come from offline candle/backtest replay, not aggregate
-research summaries alone.
+Copied artifacts must contain only historical bars/features and explicit
+causal labels. They must exclude runtime databases, paper/live state, fills,
+credentials, and exchange/order paths. Historical labels must come from
+offline candle/backtest replay, not aggregate research summaries alone.
 
 ### 1.1 Episode Format (`messages` JSONL)
 Each line in `data/train.jsonl`, `data/valid.jsonl`, and `data/test.jsonl` should follow `mlx_lm.lora` chat format:
@@ -128,14 +130,11 @@ latent JSONL for all three splits.
 Gate: checkpoint reload, deterministic source manifest, causal timestamp
 provenance, and held-out representation export pass before Qwen fine-tuning.
 
-## Phase 2.75: Export Per-Decision BYBIT Strategy Labels
+## Phase 2.75: Ingest Per-Decision Strategy Labels
 
-The BYBIT staged reports currently contain aggregate trades, but some reports
-do not persist `strategy_snapshot.signal_time`. Aggregate `entry_time` values
-must never be substituted for decision timestamps.
-
-Add a canonical offline exporter in the BYBIT repository that replays the
-completed 4-minute strategy path and emits one record per scored decision:
+The standalone copied label exports must contain one record per scored decision. Aggregate
+`entry_time` values must never be substituted for decision timestamps. Each
+record must include:
 
 - decision timestamp and observation window;
 - causal Rust JEPA features/forecast;
@@ -145,9 +144,18 @@ completed 4-minute strategy path and emits one record per scored decision:
 - label horizon and purge metadata;
 - matched trade outcome and provenance hashes.
 
-The exporter may read only a copied `bars.sqlite3` snapshot, `bars`,
-`market_events`, and selected staged research configuration. It must not read
-paper/live state or order/fill recovery databases.
+Ingest the copied artifact with `scripts/ingest_offline_labels.py`. The
+ingestion path reads only the supplied files and must not access runtime,
+paper/live, credential, or order/fill databases.
+
+Historical source artifacts may be named
+`staged-jepa-BTCUSDT-*.json` and `staged-backtest-BTCUSDT-*.json`, but they
+must be copied into an approved offline input area before ingestion. The
+prohibited legacy workflow included `cargo run -p tr-strategy --example
+jepa_randomized_research` and `./scripts/run_bybit_label_export.sh`; the
+former is not run here and the latter is a disabled compatibility stub.
+The safety contract is explicitly `paper/live state or order/fill` data is
+never accepted.
 
 Gate: every scored decision has an auditable label or explicit replay rejection,
 all trade-to-signal mappings use `signal_time`, and the output passes the
@@ -172,21 +180,9 @@ refinement sidecar before LM training.
 
 ## Phase 2.9: Profitable / High-Drawdown Refinement Handoff
 
-This phase is the required bridge between BYBIT research refinement and LM
-training. It gates existing artifacts without modifying the BYBIT repository.
-
-The refinement implementation and eligibility rules live in:
-
-```text
-../BYBIT-BTC-Unified-Grid-Trader/crates/strategy/src/staged_research.rs
-```
-
-The staged app cycle persists:
-
-```text
-$BYBIT_BTC_GRID_DATA_DIR/research/staged-jepa-BTCUSDT-*.json
-$BYBIT_BTC_GRID_DATA_DIR/research/staged-backtest-BTCUSDT-*.json
-```
+This phase is the required bridge between copied offline refinement artifacts
+and LM training. It does not access a trading-bot repository or application
+data directory.
 
 The authoritative LM source is the matching `staged-backtest-*.json` whose
 `full_window` candidate is the exact selected post-refinement candidate. It
@@ -204,25 +200,18 @@ research/jepa-randomized-*.json
 research/alternative-grid-*.json
 ```
 
-The standalone command below is exploratory evidence only, not a substitute
-for the staged post-refinement report:
-
-```sh
-cd /Users/local.local/Projects/BYBIT-BTC-Unified-Grid-Trader
-cargo run -p tr-strategy --example jepa_randomized_research
-```
-
 The exact offline handoff is:
 
 ```sh
 cd /Users/local.local/Projects/trading-mlx
-./scripts/run_bybit_label_export.sh \
-  /path/to/snapshot/bars.sqlite3 \
-  /path/to/research/staged-backtest-BTCUSDT-<stamp>-<attempt>.json \
-  ./source-export/bybit_decisions.jsonl
+python3 scripts/ingest_offline_labels.py \
+  --source /path/to/copied/bybit_decisions.jsonl \
+  --output ./source-export/bybit_decisions.jsonl \
+  --refinements-source /path/to/copied/refinements.json \
+  --refinements-output ./source-export/bybit_decisions.jsonl.refinements.json
 ./scripts/prepare_jepa_training_data.sh \
   --bars-snapshot /path/to/snapshot/bars.sqlite3 \
-  --report /path/to/research/staged-backtest-BTCUSDT-<stamp>-<attempt>.json \
+  --report /path/to/copied/staged-backtest.json \
   --labels ./source-export/bybit_decisions.jsonl \
   --refinements /path/to/refined-candidates.jsonl \
   --latents ./artifacts/neural-jepa/latents.jsonl \
@@ -234,7 +223,7 @@ python3 scripts/validate_dataset.py --data-dir ./data --strict
 The trading-mlx files in this handoff are:
 
 ```text
-scripts/run_bybit_label_export.sh
+scripts/ingest_offline_labels.py
 scripts/prepare_jepa_training_data.sh
 scripts/integrate_jepa_labels.py
 scripts/validate_dataset.py
@@ -248,8 +237,8 @@ manifest, aligned metadata, and strict dataset manifest disagree on symbol,
 timeframe, decision timestamps, source hashes, split membership, or the exact
 post-refinement candidate.
 
-`run_bybit_label_export.sh` emits per-decision labels only. The refined
-candidate artifact is a separate required input to
+The copied label export is validated before use. The refined candidate
+artifact is a separate required input to
 `prepare_jepa_training_data.sh`; that step invokes `prepare_risk_targets.py`
 and fails closed if the artifact is absent or its profit/drawdown fields are
 invalid. Risk-target ranking is metadata and does not replace per-decision
@@ -531,10 +520,10 @@ read-only view of that state; it does not start the runner.
 ```text
 immutable bars.sqlite3 snapshot
 └─ source/safety validation
-   ├─ canonical BYBIT JEPA export
+   ├─ copied JEPA export validation
    ├─ Neural JEPA training and latent export
    ├─ custom refinement ingestion and risk-target preparation
-   ├─ per-decision BYBIT label export
+   ├─ copied per-decision label ingestion
    ├─ JEPA/label join and strict dataset validation
    ├─ optional LM training (explicit execution gate)
    └─ capability evaluation (when all capability inputs are supplied)

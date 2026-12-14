@@ -8,7 +8,7 @@ The project exists to turn causal market states and historical strategy behavior
 
 It achieves this by combining four layers:
 
-1. The published BYBIT trader supplies the canonical causal JEPA features and deterministic strategy replay.
+1. Copied offline artifacts supply causal JEPA features and deterministic strategy-replay labels.
 2. A learned Neural JEPA compresses completed-candle history into predictive latent representations using an EMA target encoder.
 3. Offline strategy refinement investigates whether drawdown comes from entries, exits, or grid/exposure construction, then scores profitable lower-drawdown variants.
 4. MLX-LM fine-tunes local Qwen models on point-in-time JEPA states and explicit per-decision strategy labels, evaluates them chronologically, and produces local artifacts for recompilation.
@@ -17,15 +17,12 @@ The model is never trained directly from aggregate rankings or summary statistic
 
 This repository trains and recompiles local model artifacts only. It does not place orders, connect to an exchange, paper-trade, or deploy a trading model.
 
-## Related repository
+## Standalone input boundary
 
-The canonical deterministic JEPA and strategy replay live in:
-
-```text
-../BYBIT-BTC-Unified-Grid-Trader
-```
-
-`trading-mlx` consumes read-only exports; it does not duplicate or silently approximate the BYBIT strategy implementation.
+`trading-mlx` consumes only user-supplied, copied offline artifacts. Prepare
+the bars snapshot, staged report, labels, refinements, and JEPA latents outside
+this repository, then pass their paths explicitly. This repository never
+discovers, opens, or invokes a trading-bot workspace.
 
 ## Hard rules
 
@@ -44,8 +41,8 @@ The canonical deterministic JEPA and strategy replay live in:
 ```text
 PLAN.md                                Detailed phases and gates
 scripts/neural_jepa/pipeline.py       Learned Neural JEPA training/export
-scripts/export_bybit_jepa.sh           Canonical BYBIT JEPA export wrapper
-scripts/run_bybit_label_export.sh      Offline per-decision label export
+scripts/export_bybit_jepa.sh           Disabled bot-export compatibility stub
+scripts/run_bybit_label_export.sh      Disabled bot-export compatibility stub
 scripts/prepare_risk_targets.py        Profit/drawdown target preparation
 scripts/prepare_jepa_training_data.sh  JEPA/label join and dataset build
 scripts/validate_dataset.py            Schema and leakage validation
@@ -152,10 +149,10 @@ The stage tree is:
 ```text
 approved immutable bars.sqlite3 snapshot
 └─ validate source and safety scope
-   ├─ export canonical BYBIT JEPA
+   ├─ validate copied JEPA export
    ├─ train/export Neural JEPA
    ├─ ingest custom refinement and prepare risk targets
-   ├─ export per-decision strategy labels
+   ├─ ingest copied per-decision strategy labels
    ├─ join labels + latents and validate dataset
    ├─ optional LM training (--execute only)
    ├─ capability evaluation (when all capability inputs are supplied)
@@ -223,10 +220,9 @@ Generated datasets, Neural JEPA checkpoints, adapters, compiled model files, dat
 ## Requirements
 
 - macOS with Apple Silicon and Metal support
-- Rust toolchain for the BYBIT exporter
 - Python 3.10+, MLX, and MLX-LM
-- A read-only copy of BYBIT `bars.sqlite3`
-- A matching offline staged-backtest report
+- A copied offline `bars.sqlite3` snapshot
+- Matching copied offline report, labels, refinements, and JEPA latents
 
 The current launcher expects MLX-LM at `/Users/local.local/.local/bin/mlx_lm.lora` and managed Python at `/Users/local.local/.local/share/uv/tools/mlx-lm/bin/python`. Adjust these paths for another machine; never commit credentials.
 
@@ -244,17 +240,17 @@ The current launcher expects MLX-LM at `/Users/local.local/.local/bin/mlx_lm.lor
 
 The artifact uses a context encoder, predictor, EMA target encoder, stop-gradient targets, multi-step prediction loss, train-only normalization, causal timestamps, and source hashes.
 
-### 2. Export BYBIT decisions and refinements
+### 2. Ingest copied offline labels and refinements
 
 ```sh
-./scripts/run_bybit_label_export.sh \
-  /path/to/copied/bars.sqlite3 \
-  /path/to/research/staged-backtest-BTCUSDT-<stamp>-<attempt>.json \
-  ./source-export/bybit_decisions.jsonl
+python3 scripts/ingest_offline_labels.py \
+  --source /path/to/copied/bybit_decisions.jsonl \
+  --output ./source-export/bybit_decisions.jsonl \
+  --refinements-source /path/to/copied/refinements.json
 ```
 
-The exporter writes the per-decision label JSONL. It does not itself create a
-risk-target sidecar. Supply the matching refined-candidate artifact separately;
+The ingestion step validates copied per-decision labels and the matching
+refined-candidate artifact. It does not connect to or invoke a trading bot;
 it must contain finite profit, nonnegative max drawdown, candidate identity,
 and provenance for the same staged replay. Profitable/high-drawdown candidates
 are refinement inputs, not automatic final labels. The selected post-refinement
@@ -265,7 +261,7 @@ candidate must remain profitable under the BYBIT replay and robustness gates.
 ```sh
 ./scripts/prepare_jepa_training_data.sh \
   --bars-snapshot /path/to/copied/bars.sqlite3 \
-  --report /path/to/research/staged-backtest-BTCUSDT-<stamp>-<attempt>.json \
+  --report /path/to/copied/staged-backtest.json \
   --labels ./source-export/bybit_decisions.jsonl \
   --refinements /path/to/refined-candidates.jsonl \
   --latents ./artifacts/neural-jepa/latents.jsonl \

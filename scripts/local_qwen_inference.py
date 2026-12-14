@@ -3,6 +3,7 @@
 from __future__ import annotations
 import argparse, hashlib, json, os, subprocess
 from pathlib import Path
+from offline_env import offline_environment
 
 def digest(path): return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 def infer(model, inputs, outputs, generator=None, max_tokens=256):
@@ -17,7 +18,7 @@ def infer(model, inputs, outputs, generator=None, max_tokens=256):
         prompt=row["messages"][1]["content"] if isinstance(row,dict) and isinstance(row.get("messages"),list) and len(row["messages"]) >= 2 else row.get("prompt") if isinstance(row,dict) else None
         if not isinstance(prompt,str): raise ValueError("each input requires chat messages or prompt")
         command=[executable,"--model",str(model),"--temp","0","--max-tokens",str(max_tokens),"--prompt",prompt]
-        result=subprocess.run(command, check=True, capture_output=True, text=True)
+        result=subprocess.run(command, check=True, capture_output=True, text=True, env=offline_environment())
         results.append({"input_sha256":hashlib.sha256(json.dumps(row,sort_keys=True).encode()).hexdigest(),"raw_output":result.stdout.strip()})
     outputs.parent.mkdir(parents=True,exist_ok=True); outputs.write_text("".join(json.dumps(x,sort_keys=True)+"\n" for x in results))
     manifest={"schema":"trading-mlx.deterministic-inference.v1","model":str(model),"model_sha256":digest(model) if model.is_file() else None,"input_sha256":digest(inputs),"temperature":0,"max_tokens":max_tokens,"records":len(results),"offline_only":True}

@@ -199,15 +199,15 @@ def build_stages(args: argparse.Namespace) -> list[Stage]:
             refinement_source = safe_input(Path(provided_refinements), "standalone refinements")
             validate_standalone_labels(label_source, refinement_source)
     if auto:
-        latents = Path(args.latents) if getattr(args, "latents", None) else neural_output / "latents.jsonl"
+        latents = safe_input(Path(args.latents), "standalone latents") if getattr(args, "latents", None) else neural_output / "latents.jsonl"
     else:
         latents = safe_input(latents_path, "neural latents")
     output = safe_output(Path(args.output_dir).resolve())
     labels = safe_output(Path(args.labels).resolve())
     data = [output / name for name in ("train.jsonl", "valid.jsonl", "test.jsonl", "manifest.json")]
-    scripts = {name: safe_input(path, f"offline script {name}") for name, path in OFFLINE_SCRIPTS.items() if name != "neural" or auto}
+    scripts = {name: safe_input(path, f"offline script {name}") for name, path in OFFLINE_SCRIPTS.items() if name != "neural" or (auto and not getattr(args, "latents", None))}
     stages = []
-    if auto:
+    if auto and not getattr(args, "latents", None):
         mlx_python = Path(os.environ.get("MLX_PYTHON", "/Users/local.local/.local/share/uv/tools/mlx-lm/bin/python"))
         if not mlx_python.is_file() or any(term in str(mlx_python).lower() for term in FORBIDDEN):
             raise ValueError(f"MLX Python does not exist or is unsafe: {mlx_python}")

@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -105,3 +106,65 @@ def test_failed_stage_persists_failed_global_state(tmp_path, monkeypatch):
     state = json.loads(Path(args.state).read_text())
     assert state["status"] == "failed"
     assert state["next_action"] == "review_failed_stage"
+
+
+def test_auto_explicit_copied_inputs_execute_without_neural_or_bot_workspace(tmp_path, monkeypatch):
+    root = tmp_path / "trading-mlx"
+    root.mkdir()
+    monkeypatch.setattr(op, "ROOT", root)
+
+    bars = tmp_path / "copied" / "bars.sqlite3"
+    bars.parent.mkdir()
+    with sqlite3.connect(bars) as db:
+        db.execute("create table bars(symbol text, tf text, ts integer, o real, h real, l real, c real, v real)")
+        db.execute("insert into bars values ('BTCUSDT', '1m', 0, 1, 2, 0.5, 1.5, 10)")
+        db.commit()
+    report = tmp_path / "copied" / "report.json"
+    report.write_text("{\"offline\": true}\n")
+    labels_source = tmp_path / "copied" / "labels.jsonl"
+    labels_source.write_text(json.dumps({
+        "schema_version": "bybit-trading-mlx-decision-v1",
+        "decision_ts": 0,
+        "label": {"action": "HOLD"},
+    }) + "\n")
+    refinements = tmp_path / "copied" / "refinements.json"
+    refinements.write_text("[]\n")
+    latents = tmp_path / "copied" / "latents.jsonl"
+    latents.write_text("{}\n")
+
+    scripts = {}
+    for name, original in op.OFFLINE_SCRIPTS.items():
+        path = root / "scripts" / f"{name}.py"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("# offline test stub\n")
+        scripts[name] = path
+    monkeypatch.setattr(op, "OFFLINE_SCRIPTS", scripts)
+
+    labels = tmp_path / "outputs" / "labels.jsonl"
+    data = tmp_path / "outputs" / "data"
+    state = tmp_path / "outputs" / "state.json"
+    state.parent.mkdir()
+    args = type("Args", (), {
+        "auto": True, "execute": True, "bars_snapshot": str(bars),
+        "report": str(report), "latents": str(latents),
+        "label_source": str(labels_source), "refinements_source": str(refinements),
+        "labels": str(labels), "output_dir": str(data), "state": str(state),
+        "train": False, "retries": 0, "retry_delay": 0.0,
+    })()
+
+    calls = []
+    def runner(command, **kwargs):
+        calls.append(command)
+        if command[0] == str(scripts["labels"]):
+            labels.parent.mkdir(parents=True, exist_ok=True)
+            labels.write_text(labels_source.read_text())
+            Path(str(labels) + ".refinements.json").write_text(refinements.read_text())
+        elif command[0] == str(scripts["prepare"]):
+            data.mkdir(parents=True, exist_ok=True)
+            for name in ("train.jsonl", "valid.jsonl", "test.jsonl", "manifest.json"):
+                (data / name).write_text(name)
+
+    result = op.run_pipeline(args, runner=runner)
+    assert [item["stage"] for item in result["stages"]] == ["labels", "prepare", "validate"]
+    assert all(str(scripts["neural"]) not in command for command in calls)
+    assert ["--latents", str(latents)] == calls[1][calls[1].index("--latents"):calls[1].index("--latents") + 2]

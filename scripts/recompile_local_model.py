@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse, hashlib, importlib.metadata, json, os, shlex, subprocess, sys
 import re
 from pathlib import Path
+from offline_env import offline_environment
 
 FORBIDDEN = ("runtime", "paper", "live", "order", "execution", "state.sqlite", "fallback")
 FUSER = os.environ.get("MLX_FUSE_BIN", "/Users/local.local/.local/bin/mlx_lm.fuse")
@@ -62,7 +63,8 @@ def main(argv=None):
             print(f"recompile_local_model: {label} path does not exist: {source}", file=sys.stderr); return 2
     for executable in (FUSER,):
         if executable and not os.access(executable, os.X_OK): print(f"recompile_local_model: missing executable: {executable}", file=sys.stderr); return 2
-    for command in commands: subprocess.run(command, check=True)
+    child_env = offline_environment()
+    for command in commands: subprocess.run(command, check=True, env=child_env)
     payload = {
         "schema": "trading-mlx.recompilation.v1", "mode": "execute",
         "base_model": {"path": str(args.model), "sha256": None if is_huggingface_reference(args.model) else digest(args.model)},

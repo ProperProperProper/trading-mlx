@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 CARGO_NET_OFFLINE=true
+unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PYTHON="${PYTHON:-python3}"
 BARS=""; RESEARCH=""; REPORT=""; LABELS=""; REFINEMENTS=""; LATENTS=""; OUT=""; DRY=0; SKIP=0
