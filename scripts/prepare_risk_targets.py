@@ -19,7 +19,8 @@ def _records(path: Path) -> list[dict[str, Any]]:
     text = path.read_text()
     try:
         value = json.loads(text)
-        value = value.get("records", value) if isinstance(value, dict) else value
+        if isinstance(value, dict):
+            value = value.get("records", value.get("candidates", value))
         if isinstance(value, list):
             rows = value
         else:
@@ -33,10 +34,14 @@ def _records(path: Path) -> list[dict[str, Any]]:
 
 def _number(row: dict[str, Any], name: str) -> float:
     value = row.get(name)
+    if value is None and name == "profit": value = row.get("total_return_pct")
+    if value is None and name == "max_drawdown": value = row.get("max_drawdown_pct")
     if value is None and isinstance(row.get("outcome"), dict):
         value = row["outcome"].get(name)
     if value is None and isinstance(row.get("metrics"), dict):
         value = row["metrics"].get(name)
+        if value is None and name == "profit": value = row["metrics"].get("total_return_pct")
+        if value is None and name == "max_drawdown": value = row["metrics"].get("max_drawdown_pct")
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
         raise ValueError(f"missing_or_invalid_{name}")
     value = float(value)
