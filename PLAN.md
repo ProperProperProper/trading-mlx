@@ -466,6 +466,40 @@ an evaluation harness, not a replacement for the BYBIT canonical replay.
 
 Gate: deterministic replay, realistic costs included, and baseline/evaluation reports complete.
 
+## Phase 6.5: Local Dashboard
+
+Dashboard status is **implemented, local-only, and read-only**. The native
+Python entry point is:
+
+```sh
+python3 scripts/dashboard.py --root . --bars-db /path/to/copied/bars.sqlite3
+```
+
+Open `http://127.0.0.1:8765`. It auto-refreshes JEPA, dataset, refinement,
+evaluation, adapter, recompilation, and safe bars metadata. Do not substitute
+`mlx_lm.server` or any BYBIT application server for this dashboard.
+
+The dashboard displays evaluator outputs:
+
+- total return;
+- maximum drawdown;
+- Sharpe ratio;
+- win rate;
+- profit factor;
+- trade count;
+- exposure rate;
+- equity curves; and
+- baseline/refined/model comparison deltas.
+
+They are stored in `evaluation/metrics.json`, `evaluation/comparison.json`,
+per-strategy trade/equity files, and the evaluation manifest when evaluation
+has been run.
+
+The dashboard is read-only over local artifacts, exposes no write path, and
+has no access to exchange connectivity, live data, order state, paper state,
+account state, or credentials. It binds to localhost by default. Its API
+endpoints are `/api/status`, `/api/artifacts`, and `/api/bars`.
+
 ## Phase 7: Reproducibility & Completion Review
 
 - Re-run the complete offline pipeline from frozen inputs.

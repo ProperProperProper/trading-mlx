@@ -52,8 +52,51 @@ scripts/recompile_local_model.py       Native Python local recompilation gate
 scripts/evaluate_model.py              Held-out model evaluation
 scripts/evaluate_generated_outputs.py  Offline generated-output replay metrics
 scripts/replay_backtest.py             Offline decision replay
+scripts/dashboard.py                   Local read-only live status dashboard
 tests/                                 Pipeline and contract tests
 ```
+
+## Local dashboard
+
+The project includes a native Python, localhost-only, read-only dashboard. It
+auto-refreshes pipeline status and displays JEPA, dataset, refinement,
+evaluation, adapter, and recompilation state. It never trains, recompiles,
+places orders, paper-trades, connects to an exchange, or exposes artifact
+contents through the UI.
+
+Launch it from the repository root:
+
+```sh
+python3 scripts/dashboard.py \
+  --root . \
+  --bars-db /path/to/copied/bars.sqlite3
+```
+
+Open [http://127.0.0.1:8765](http://127.0.0.1:8765). The optional bars
+snapshot is read-only and only aggregate bars/market-event metadata is exposed.
+The JSON endpoints are `/api/status`, `/api/artifacts`, and `/api/bars`.
+
+The available local evaluation artifacts are produced by:
+
+```sh
+python3 scripts/evaluate_generated_outputs.py \
+  --bars /path/to/aligned-bars.jsonl \
+  --baseline /path/to/baseline.jsonl \
+  --refined /path/to/refined.jsonl \
+  --model /path/to/model.jsonl \
+  --artifact-dir ./evaluation \
+  --fee-bps 1 --slippage-bps 1 --funding-bps 0
+```
+
+They contain total return, maximum drawdown, Sharpe ratio, win rate, profit
+factor, trade count, exposure rate, equity curves, and baseline comparison
+deltas in `evaluation/metrics.json`, `evaluation/comparison.json`, and the
+per-strategy trade/equity files. These are files for local inspection, not a
+dashboard display.
+
+The dashboard reads immutable local artifacts read-only, binds to localhost by
+default, and has no exchange, order, paper-state, account-state, or live-data
+access.
 
 Generated datasets, Neural JEPA checkpoints, adapters, compiled model files, databases, and caches are ignored by Git and must be regenerated locally from an approved snapshot.
 
