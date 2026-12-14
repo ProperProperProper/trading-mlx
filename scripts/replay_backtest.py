@@ -44,7 +44,7 @@ def main():
         bar = bar_map[decision_key]
         if not all(k in bar for k in ("entry","exit")): raise SystemExit("bars require entry and exit prices")
         entry,exit=float(bar["entry"]),float(bar["exit"])
-        if entry<=0 or exit<=0: raise SystemExit("bar prices must be positive")
+        if not math.isfinite(entry) or not math.isfinite(exit) or entry<=0 or exit<=0: raise SystemExit("bar prices must be finite and positive")
         gross=(exit/entry-1)*(1 if d["action"]=="LONG" else -1)*float(size)/100; net=gross-cost; equity*=1+net
         trades.append({"index":i,"timestamp":decision_key[-1],"action":d["action"],"gross_return":gross,"net_return":net,"equity":equity})
     result={"initial_equity":a.initial_equity,"final_equity":equity,"total_return":equity/a.initial_equity-1,"trade_count":len(trades),"costs":{"fee_bps":a.fee_bps,"slippage_bps":a.slippage_bps,"funding_bps":a.funding_bps},"trades":trades,"offline_only":True}

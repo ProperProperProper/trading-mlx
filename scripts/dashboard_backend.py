@@ -161,6 +161,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args(argv)
+    if args.host not in {"127.0.0.1", "localhost", "::1"}:
+        parser.error("dashboard is local-only; host must be loopback")
     root = args.root.resolve()
     database = _safe_path(args.bars_db, root) if args.bars_db else None
     server = ThreadingHTTPServer((args.host, args.port), make_handler(root, database))
