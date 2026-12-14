@@ -18,6 +18,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from offline_env import offline_environment
 
+REQUIRED_LATENT_KEYS = {"schema_version", "split", "symbol", "venue", "timeframe", "decision_ts", "available_ts", "latent_vector", "capabilities", "provenance"}
+LATENT_SCHEMA = "neural-jepa-capability-v1"
+
 def parse_timeframe(value: str) -> int:
     text = str(value).strip().lower()
     if not text.endswith("m") or not text[:-1].isdigit() or not 1 <= int(text[:-1]) <= 35:
@@ -42,6 +45,65 @@ def validate_bars_db(path: Path) -> None:
         if not {row[1] for row in con.execute("pragma table_info(bars)")} >= {"symbol","tf","ts","o","h","l","c","v"}:
             raise ValueError("bars table has an invalid schema")
     finally: con.close()
+
+def _valid_latents(path: Path, timeframe: str, symbol: str) -> int:
+    count = 0
+    with path.open(encoding="utf-8") as handle:
+        for line_number, line in enumerate(handle, 1):
+            if not line.strip():
+                raise ValueError(f"blank latent record at line {line_number}")
+            row = json.loads(line)
+            if not isinstance(row, dict) or not REQUIRED_LATENT_KEYS <= row.keys():
+                raise ValueError(f"invalid latent record at line {line_number}")
+            if row["schema_version"] != LATENT_SCHEMA or row["timeframe"] != timeframe or row["symbol"] != symbol or row["split"] not in {"train", "valid", "test"}:
+                raise ValueError(f"latent identity mismatch at line {line_number}")
+            if not isinstance(row["latent_vector"], list) or not row["latent_vector"]:
+                raise ValueError(f"invalid latent vector at line {line_number}")
+            caps = row["capabilities"]
+            if not isinstance(caps, dict) or not {"uncertainty", "regime_logits", "counterfactual"} <= caps.keys():
+                raise ValueError(f"invalid capabilities at line {line_number}")
+            cf = caps["counterfactual"]
+            if not isinstance(cf, dict) or not {"entry", "exit", "exposure_grid", "drawdown"} <= cf.keys():
+                raise ValueError(f"invalid counterfactual at line {line_number}")
+            count += 1
+    if not count:
+        raise ValueError("latent artifact is empty")
+    return count
+
+def validate_completed_interval(output: Path, expected: dict, source_hash: str) -> bool:
+    paths = {name: output / name for name in ("manifest.json", "neural_jepa.safetensors", "neural_jepa.safetensors.json", "latents.jsonl")}
+    try:
+        manifest = json.loads(paths["manifest.json"].read_text(encoding="utf-8"))
+        if manifest.get("source_sha256") != source_hash or manifest.get("timeframe") != expected["timeframe"] or manifest.get("config") != expected["config"]:
+            return False
+        if not all(path.is_file() and path.stat().st_size > 0 for path in paths.values()):
+            return False
+        metadata = json.loads(paths["neural_jepa.safetensors.json"].read_text(encoding="utf-8"))
+        if metadata.get("checkpoint_sha256") != file_hash(paths["neural_jepa.safetensors"]):
+            return False
+        artifacts = manifest.get("artifacts")
+        if not isinstance(artifacts, dict):
+            return False
+        for name, path in paths.items():
+            if name == "manifest.json":
+                continue
+            record = artifacts.get(name)
+            if not isinstance(record, dict) or record.get("sha256") != file_hash(path) or record.get("size") != path.stat().st_size:
+                return False
+        return artifacts["latents.jsonl"].get("records") == _valid_latents(paths["latents.jsonl"], expected["timeframe"], expected["config"]["symbol"])
+    except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+        return False
+
+def record_artifact_integrity(output: Path, manifest: dict) -> None:
+    artifacts = {}
+    for name in ("neural_jepa.safetensors", "neural_jepa.safetensors.json", "latents.jsonl"):
+        path = output / name
+        record = {"sha256": file_hash(path), "size": path.stat().st_size}
+        if name == "latents.jsonl":
+            record["records"] = _valid_latents(path, manifest["timeframe"], manifest["config"]["symbol"])
+        artifacts[name] = record
+    manifest["artifacts"] = artifacts
+    (output / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def main(argv=None) -> int:
@@ -87,25 +149,12 @@ def main(argv=None) -> int:
         timeframe = f"{minutes}m"
         output = args.output_root / timeframe
         manifest = output / "manifest.json"
-        required = (manifest, output / "neural_jepa.safetensors", output / "neural_jepa.safetensors.json", output / "latents.jsonl")
-        if manifest.is_file():
-            try:
-                existing = json.loads(manifest.read_text())
-                config = existing.get("config", {})
-                if (all(path.is_file() and path.stat().st_size > 0 for path in required)
-                        and existing.get("source_sha256") == source_hash
-                        and existing.get("timeframe") == timeframe
-                        and config.get("steps") == args.steps
-                        and config.get("window") == args.window
-                        and config.get("horizon") == args.horizon
-                        and config.get("seed") == args.seed
-                        and config.get("batch_size") == args.batch_size
-                        and config.get("learning_rate") == args.learning_rate
-                        and config.get("ema_decay") == args.ema_decay
-                        and config.get("symbol") == args.symbol):
-                    continue
-            except (OSError, json.JSONDecodeError):
-                pass
+        expected = {"timeframe": timeframe, "config": {"symbol": args.symbol, "timeframe": timeframe,
+            "window": args.window, "horizon": args.horizon, "steps": args.steps, "seed": args.seed,
+            "batch_size": args.batch_size, "learning_rate": args.learning_rate, "ema_decay": args.ema_decay,
+            "output_dir": str(output)}}
+        if manifest.is_file() and validate_completed_interval(output, expected, source_hash):
+            continue
         command = [str(interpreter), str(script), "--bars-db", str(args.bars_db),
                    "--output-dir", str(output), "--timeframe", timeframe,
                    "--steps", str(args.steps), "--window", str(args.window),
@@ -113,6 +162,7 @@ def main(argv=None) -> int:
                    "--batch-size", str(args.batch_size), "--learning-rate", str(args.learning_rate),
                    "--ema-decay", str(args.ema_decay), "--symbol", args.symbol]
         subprocess.run(command, check=True, env=offline_environment())
+        record_artifact_integrity(output, json.loads(manifest.read_text(encoding="utf-8")))
     return 0
 
 
