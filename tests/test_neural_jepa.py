@@ -44,4 +44,14 @@ def test_purge_prevents_future_targets_crossing_boundaries(tmp_path):
 
 def test_tiny_model_latent_export(tmp_path):
     p=make_db(tmp_path); ds=CausalWindowDataset(BarsReader(p).read(),8,3); model=NeuralJEPA(hidden=8,latent=4,horizon=3)
-    out=tmp_path/"latents.jsonl"; export_latents(model,ds,out,p,{"test":True}); rows=[json.loads(x) for x in out.read_text().splitlines()]; assert rows and len(rows[0]["latent_vector"])==4; assert {row["split"] for row in rows}=={"train","valid","test"}
+    out=tmp_path/"latents.jsonl"; export_latents(model,ds,out,p,{"test":True}); rows=[json.loads(x) for x in out.read_text().splitlines()]; assert rows and len(rows[0]["latent_vector"])==4; assert rows[0]["schema_version"]=="neural-jepa-capability-v1"; assert set(rows[0]["capabilities"]["counterfactual"]) == {"entry","exit","exposure_grid","drawdown"}; assert {row["split"] for row in rows}=={"train","valid","test"}
+
+def test_capability_inference_has_all_heads(tmp_path):
+    ds=CausalWindowDataset(BarsReader(make_db(tmp_path, 80)).read(),8,3)
+    model=NeuralJEPA(hidden=8,latent=4,horizon=3)
+    outputs=model(__import__("mlx").core.array(ds.arrays("test")[0][:2]))
+    assert outputs["latent"].shape == (2,4)
+    assert outputs["prediction"].shape == (2,3,4)
+    assert outputs["capabilities"]["uncertainty"].shape == (2,3)
+    assert outputs["capabilities"]["regime"].shape == (2,3)
+    assert outputs["capabilities"]["counterfactual"].shape == (2,4)

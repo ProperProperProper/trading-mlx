@@ -112,9 +112,21 @@ class Predictor(nn.Module):
         super().__init__(); self.horizon=horizon; self.fc1=nn.Linear(latent,hidden); self.fc2=nn.Linear(hidden,latent*horizon)
     def __call__(self,z): return self.fc2(nn.gelu(self.fc1(z))).reshape((z.shape[0],self.horizon,-1))
 
+class CapabilityHeads(nn.Module):
+    """Point-in-time heads trained only from the already-causal future target."""
+    def __init__(self, latent, horizon):
+        super().__init__()
+        self.horizon = horizon
+        self.uncertainty = nn.Linear(latent, horizon)
+        self.regime = nn.Linear(latent, 3)  # down / range / up
+        self.counterfactual = nn.Linear(latent, 4)  # entry / exit / exposure / drawdown
+    def __call__(self, z):
+        return {"uncertainty": self.uncertainty(z), "regime": self.regime(z),
+                "counterfactual": self.counterfactual(z)}
+
 class NeuralJEPA(nn.Module):
     def __init__(self, features=5, hidden=64, latent=32, horizon=3):
-        super().__init__(); self.context=ContextEncoder(features,hidden,latent); self.target=ContextEncoder(features,hidden,latent); self.predictor=Predictor(latent,hidden,horizon); self.horizon=horizon
+        super().__init__(); self.context=ContextEncoder(features,hidden,latent); self.target=ContextEncoder(features,hidden,latent); self.predictor=Predictor(latent,hidden,horizon); self.capabilities=CapabilityHeads(latent,horizon); self.horizon=horizon
         self.copy_target_from_context()
 
     def copy_target_from_context(self):
@@ -125,11 +137,21 @@ class NeuralJEPA(nn.Module):
                 else:
                     dst[key] = src[key]
         copy_tree(self.target, self.context)
-    def loss(self, context, future):
+    def __call__(self, context):
+        z = self.context(context)
+        return {"latent": z, "prediction": self.predictor(z), "capabilities": self.capabilities(z)}
+    def loss(self, context, future, capability_targets=None):
         zc=self.context(context); zt=mx.stop_gradient(self.target(future)); pred=self.predictor(zc)
         # target encoder sees one-bar future chunks, preserving multi-step targets.
         targets=mx.stack([self.target(future[:,i:i+1,:]) for i in range(self.horizon)], axis=1)
-        return mx.mean((pred-mx.stop_gradient(targets))**2)
+        total = mx.mean((pred-mx.stop_gradient(targets))**2)
+        if capability_targets is not None:
+            heads = self.capabilities(zc)
+            total += 0.25 * mx.mean((heads["uncertainty"] - capability_targets["uncertainty"])**2)
+            total += 0.25 * mx.mean((heads["counterfactual"] - capability_targets["counterfactual"])**2)
+            # Three-class regime cross entropy, with labels derived from future returns.
+            total += 0.25 * mx.mean(nn.losses.cross_entropy(heads["regime"], capability_targets["regime"]))
+        return total
     def latent(self, context): return self.context(context)
 
 
@@ -142,7 +164,23 @@ def train(model, dataset, steps=100, batch_size=32, lr=1e-3, ema_decay=.996, see
     if batch_size < 1 or lr <= 0 or not 0 <= ema_decay < 1 or steps < 1:
         raise ValueError("steps/batch_size must be positive, learning_rate > 0, and 0 <= ema_decay < 1")
     mx.random.seed(seed); opt=optim.Adam(learning_rate=lr); cx, fx, _=dataset.arrays("train")
-    def loss_fn(m, x, y): return m.loss(x,y)
+    def targets(y):
+        close = y[:, :, 3]
+        changes = close[:, 1:] - close[:, :-1]
+        # All labels are deterministic functions of candles after the decision.
+        uncertainty = mx.abs(changes) if changes.shape[1] == model.horizon else mx.abs(close)
+        if uncertainty.shape[1] < model.horizon:
+            uncertainty = mx.concatenate([uncertainty, uncertainty[:, -1:]], axis=1)
+        cumulative = mx.cumsum(changes, axis=1)
+        entry = changes[:, 0]
+        exit_ = changes[:, -1]
+        exposure = mx.mean(mx.abs(changes), axis=1)
+        drawdown = mx.maximum(-mx.min(cumulative, axis=1), 0.0)
+        cf = mx.stack([entry, exit_, exposure, drawdown], axis=1)
+        total = mx.sum(changes, axis=1)
+        regime = mx.where(total < -0.01, mx.zeros(total.shape, dtype=mx.int32), mx.where(total > 0.01, mx.ones(total.shape, dtype=mx.int32) * 2, mx.ones(total.shape, dtype=mx.int32)))
+        return {"uncertainty": uncertainty, "counterfactual": cf, "regime": regime}
+    def loss_fn(m, x, y): return m.loss(x,y,targets(y))
     value_and_grad=nn.value_and_grad(model, loss_fn)
     for step in range(steps):
         lo=(step*batch_size)%len(cx); hi=min(lo+batch_size,len(cx)); x=mx.array(cx[lo:hi]); y=mx.array(fx[lo:hi])
@@ -157,17 +195,25 @@ def save_checkpoint(model, path, dataset, config):
 
 def load_checkpoint(model, path): model.load_weights(str(path)); return model
 
+def infer_capabilities(model, context):
+    """Run deterministic offline inference on completed-candle contexts."""
+    outputs = model(mx.array(context))
+    mx.eval(outputs)
+    return {"latent_vector": outputs["latent"].tolist(),
+            "prediction": outputs["prediction"].tolist(),
+            "capabilities": {key: value.tolist() for key, value in outputs["capabilities"].items()}}
+
 def export_latents(model, dataset, output, source_db, config):
     out=Path(output); out.parent.mkdir(parents=True,exist_ok=True); source_hash=sha256(Path(source_db))
     assigned={i:"train" for i in dataset.split.train}; assigned.update({i:"valid" for i in dataset.split.valid}); assigned.update({i:"test" for i in dataset.split.test})
     with out.open("w") as f:
-        cx,_,ts=dataset.arrays("all"); z=model.latent(mx.array(cx)); mx.eval(z); vals=z.tolist()
+        cx,fy,ts=dataset.arrays("all"); inferred=infer_capabilities(model, cx); vals=inferred["latent_vector"]; caps=inferred["capabilities"]
         for index,(t,v) in enumerate(zip(ts,vals)):
             split=assigned.get(dataset.window - 1 + index, "train")
-            f.write(json.dumps({"schema_version":"neural-jepa-v1","split":split,"symbol":config.get("symbol","BTCUSDT"),"venue":"BYBIT","timeframe":config.get("timeframe","4m"),"decision_ts":t,"available_ts":t,"latent_vector":v,"provenance":{"source_db_sha256":source_hash,"encoder":"NeuralJEPA","config":config}},sort_keys=True)+"\n")
+            f.write(json.dumps({"schema_version":"neural-jepa-capability-v1","split":split,"symbol":config.get("symbol","BTCUSDT"),"venue":"BYBIT","timeframe":config.get("timeframe","4m"),"decision_ts":t,"available_ts":t,"latent_vector":v,"capabilities":{"uncertainty":caps["uncertainty"][index],"regime_logits":caps["regime"][index],"counterfactual":{"entry":caps["counterfactual"][index][0],"exit":caps["counterfactual"][index][1],"exposure_grid":caps["counterfactual"][index][2],"drawdown":caps["counterfactual"][index][3]}},"provenance":{"source_db_sha256":source_hash,"encoder":"NeuralJEPA","target_encoder":"EMA(ContextEncoder)","config":config}},sort_keys=True)+"\n")
 
 def build_manifest(source_db, output_dir, config, dataset):
-    p=Path(output_dir); p.mkdir(parents=True,exist_ok=True); m={"schema_version":"neural-jepa-v1","source_db":str(Path(source_db).resolve()),"source_sha256":sha256(Path(source_db)),"config":config,"seed":config["seed"],"batch_size":config["batch_size"],"learning_rate":config["learning_rate"],"ema_decay":config["ema_decay"],"timeframe":config["timeframe"],"normalization":{"mean":dataset.mean.tolist(),"std":dataset.std.tolist()},"counts":{k:len(getattr(dataset.split,k)) for k in ("train","valid","test")},"purged_counts":dataset.purge}
+    p=Path(output_dir); p.mkdir(parents=True,exist_ok=True); m={"schema_version":"neural-jepa-capability-v1","source_db":str(Path(source_db).resolve()),"source_sha256":sha256(Path(source_db)),"config":config,"architecture":{"context_encoder":True,"ema_target_encoder":True,"multi_horizon_predictor":dataset.horizon,"uncertainty_head":dataset.horizon,"regime_head":3,"counterfactual_heads":["entry","exit","exposure_grid","drawdown"]},"seed":config["seed"],"batch_size":config["batch_size"],"learning_rate":config["learning_rate"],"ema_decay":config["ema_decay"],"timeframe":config["timeframe"],"normalization":{"mean":dataset.mean.tolist(),"std":dataset.std.tolist()},"counts":{k:len(getattr(dataset.split,k)) for k in ("train","valid","test")},"purged_counts":dataset.purge}
     (p/"manifest.json").write_text(json.dumps(m,indent=2,sort_keys=True)+"\n"); return m
 
 def main(argv=None):
