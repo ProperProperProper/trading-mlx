@@ -304,6 +304,85 @@ Train the 0.5B model on the **exact same** `./data` so its token distribution an
   --save-path ./custom-0.5b-trading
 ```
 
+## Phase 4.5: Native Local Model Recompilation
+
+This phase is implemented but intentionally not run. Recompilation means
+offline fusion of the approved LoRA adapters into local MLX model directories.
+It must use native Python or Rust orchestration. No Bash recompilation
+implementation or wrapper is permitted.
+
+The required entry point is:
+
+```text
+scripts/recompile_local_model.py
+```
+
+It is dry-run by default. The dry-run must print the planned target/draft
+fusion commands, verify required inputs, and write no fused model files.
+Writing artifacts requires the explicit `--execute` flag.
+
+### Exact command flow
+
+From `/Users/local.local/Projects/trading-mlx`, first review without writes:
+
+```sh
+/Users/local.local/.local/share/uv/tools/mlx-lm/bin/python \
+  scripts/recompile_local_model.py \
+  --target-adapter ./adapters-7b-trading \
+  --draft-adapter ./adapters-0.5b-trading \
+  --target-output ./custom-7b-trading \
+  --draft-output ./custom-0.5b-trading
+```
+
+Only after all dataset, refinement, leakage, and adapter gates pass:
+
+```sh
+/Users/local.local/.local/share/uv/tools/mlx-lm/bin/python \
+  scripts/recompile_local_model.py \
+  --target-adapter ./adapters-7b-trading \
+  --draft-adapter ./adapters-0.5b-trading \
+  --target-output ./custom-7b-trading \
+  --draft-output ./custom-0.5b-trading \
+  --execute
+```
+
+The Python/Rust gate may invoke the installed `/Users/local.local/.local/bin/mlx_lm.fuse`
+primitive internally. Do not add a shell wrapper or bypass the gate with
+direct recompilation commands in the end-to-end workflow.
+
+### Required artifacts
+
+Inputs:
+
+```text
+data/train.jsonl
+data/valid.jsonl
+data/test.jsonl
+data/manifest.json
+data/*.metadata.jsonl
+artifacts/neural-jepa/manifest.json
+artifacts/neural-jepa/neural_jepa.safetensors
+adapters-7b-trading/adapter_config.json
+adapters-0.5b-trading/adapter_config.json
+```
+
+Outputs:
+
+```text
+custom-7b-trading/
+custom-0.5b-trading/
+recompilation-manifest.json
+```
+
+The manifest must record base-model identifiers, adapter and dataset hashes,
+Neural JEPA hash, MLX/MLX-LM versions, the dry-run/execute mode, exact
+commands, output hashes, and timestamp. Both fused directories must contain
+valid MLX configuration and weight artifacts before Phase 5 begins.
+
+Gate status: `BLOCKED` until the final dataset/test split is frozen and all
+prior gates pass; `PASS` only after both native fusions and manifest hashing
+complete. Current status is implemented and intentionally not run.
+
 ---
 
 ## Phase 5: Held-Out Testing & Offline Inference

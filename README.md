@@ -48,6 +48,7 @@ scripts/prepare_risk_targets.py        Profit/drawdown target preparation
 scripts/prepare_jepa_training_data.sh  JEPA/label join and dataset build
 scripts/validate_dataset.py            Schema and leakage validation
 scripts/train_models.sh                MLX-LM 7B/0.5B LoRA commands
+scripts/recompile_local_model.py       Native Python/Rust local recompilation gate
 scripts/evaluate_model.py              Held-out model evaluation
 scripts/replay_backtest.py             Offline decision replay
 tests/                                 Pipeline and contract tests
@@ -113,6 +114,98 @@ Review commands first with `./scripts/train_models.sh`. Execute only after the d
 ```
 
 The launcher trains the local 7B target and 0.5B draft with deterministic LoRA settings and a 1,024-token cap chosen to cover observed examples without truncation, then runs held-out evaluation. The resulting local adapters can be merged/recompiled using installed MLX tooling. All work is offline.
+
+## Local model recompilation
+
+Local recompilation must use the native Python/Rust entry point
+`scripts/recompile_local_model.py`. There is deliberately no Bash
+recompilation implementation. The command is dry-run by default and cannot
+write fused artifacts unless `--execute` is supplied.
+
+Review the exact actions first:
+
+```sh
+/Users/local.local/.local/share/uv/tools/mlx-lm/bin/python \
+  scripts/recompile_local_model.py \
+  --target-adapter ./adapters-7b-trading \
+  --draft-adapter ./adapters-0.5b-trading \
+  --target-output ./custom-7b-trading \
+  --draft-output ./custom-0.5b-trading
+```
+
+After the dataset, refinement, leakage, and adapter gates are approved, opt
+in explicitly:
+
+```sh
+/Users/local.local/.local/share/uv/tools/mlx-lm/bin/python \
+  scripts/recompile_local_model.py \
+  --target-adapter ./adapters-7b-trading \
+  --draft-adapter ./adapters-0.5b-trading \
+  --target-output ./custom-7b-trading \
+  --draft-output ./custom-0.5b-trading \
+  --execute
+```
+
+The required inputs are `data/manifest.json`, the three dataset JSONL files,
+the Neural JEPA manifest/checkpoint, and both LoRA adapter directories. The
+required outputs are both fused MLX model directories plus a recompilation
+manifest containing base-model IDs, adapter hashes, dataset/JEPA hashes,
+MLX-LM version, commands, and output hashes. This phase is implemented but
+intentionally not run.
+
+The native Python/Rust gate may invoke the installed MLX-LM fusion primitive;
+do not replace it with a new shell wrapper or Bash implementation.
+
+## MLX-LM LoRA fuse/export reference
+
+Verified against MLX `0.32.5` and MLX-LM `0.32.2` using the managed executables:
+
+```sh
+MLX_BIN=/Users/local.local/.local/bin
+```
+
+After LoRA training has completed and the adapter directory contains its weights/config, fuse the adapter into the matching base Qwen model:
+
+```sh
+"$MLX_BIN/mlx_lm.fuse" \
+  --model mlx-community/Qwen2.5-Coder-7B-Instruct-4bit \
+  --adapter-path ./adapters-7b-trading \
+  --save-path ./fused-7b-trading
+```
+
+For the 0.5B model, use the matching base and adapter:
+
+```sh
+"$MLX_BIN/mlx_lm.fuse" \
+  --model mlx-community/Qwen2.5-Coder-0.5B-Instruct-4bit \
+  --adapter-path ./adapters-0.5b-trading \
+  --save-path ./fused-0.5b-trading
+```
+
+Optional fuse/export flags:
+
+```text
+--dequantize                       write a dequantized fused model
+--export-gguf --gguf-path PATH     additionally export GGUF weights
+--trust-remote-code                only when the model requires trusted remote code
+```
+
+The fused MLX directory is the model path for offline generation. Do not run `mlx_lm.convert` on it merely to merge adapters. `mlx_lm.convert` is a separate Hugging Face/MLX conversion tool; its relevant flags are `--hf-path`/`--model`, `--mlx-path`, `--quantize`, `--dequantize`, `--q-bits`, `--q-group-size`, `--q-mode`, and `--dtype`.
+
+If starting from a Hugging Face model that is not already MLX-formatted, convert it first, then train/fuse against that converted model:
+
+```sh
+"$MLX_BIN/mlx_lm.convert" \
+  --hf-path <HF_MODEL_OR_LOCAL_HF_DIR> \
+  --mlx-path ./base-qwen-mlx
+```
+
+Do not combine `--quantize` and `--dequantize`. Keep the base model family/quantization compatible with the adapter, preserve the adapter directory, and use a distinct `--save-path`; fusing in place risks overwriting the base or mixing adapter generations. `--lora-layers` is not a valid MLX-LM 0.32.2 flag; training uses `--num-layers`.
+
+These direct commands are reference-only. Normal project recompilation must
+go through the native Python gate above; model fusion, dequantization, GGUF
+export, and recompilation are not executed by the dataset/evaluation
+pipeline.
 
 ## Risk refinement semantics
 
