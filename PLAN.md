@@ -516,9 +516,10 @@ python3 scripts/orchestrate_pipeline.py \
   --train --execute --watch --interval 300
 ```
 
-It fingerprints inputs, locks the run, retries failures, atomically records
-stage state, and skips unchanged completed stages. The dashboard is only a
-five-second read-only view of that state; it does not start the runner.
+It fingerprints declared inputs and commands, locks execute-mode runs, retries
+failures, atomically records stage state, and skips unchanged completed stages
+whose declared file outputs still exist. The dashboard is only a five-second
+read-only view of that state; it does not start the runner.
 
 ### Planned stage tree
 
@@ -530,26 +531,28 @@ immutable bars.sqlite3 snapshot
    ├─ custom refinement ingestion and risk-target preparation
    ├─ per-decision BYBIT label export
    ├─ JEPA/label join and strict dataset validation
-   ├─ LM training (explicit execution gate)
-   ├─ generated-output evaluation and baseline/refined/model replay
-   ├─ local adapter recompilation (explicit execution gate)
-   └─ read-only artifact/dashboard publication
+   └─ optional LM training (explicit execution gate)
 ```
+
+The orchestrator's implemented scope ends at dataset validation, or at the
+optional training stage. Generated-output evaluation, local adapter
+recompilation, and dashboard serving are separate manual commands and are not
+started by this runner.
 
 ### Required safety limits
 
-The orchestrator fails closed unless:
+The orchestrator currently enforces:
 
-- input is a copied, immutable `bars.sqlite3` snapshot opened read-only;
-- `state.sqlite3`, paper/live state, order/fill state, credentials, exchange
-  connectivity, and live data are absent from the run;
-- causal completed-candle, timestamp, split, refinement, and leakage gates
-  pass;
-- the final test split and all source/configuration hashes are frozen;
+- path-level rejection of `state.sqlite3`, paper/live, order, execution, and
+  fallback paths;
+- delegation to the existing exporter, preparation, and strict dataset
+  validation gates;
 - model training is explicitly authorized with `train_models.sh --execute`;
-- recompilation is explicitly authorized with
-  `recompile_local_model.py --execute`;
-- dashboard publication remains localhost-only and read-only.
+- no order, paper, live, or exchange execution code is invoked.
+
+It does not itself prove that an explicitly supplied SQLite file is immutable,
+run generated-output evaluation, run recompilation, or start the dashboard.
+Those are separate stages and retain their own gates.
 
 The orchestrator must not place orders, paper-trade, connect to an exchange,
 consume live data, modify account state, or deploy a model. It must not use a
@@ -558,9 +561,11 @@ dashboard refresh or an external scheduler as implicit authorization.
 ### Resume contract
 
 Resume state is stored at `artifacts/orchestrator-state.json` by default. A
-changed input fingerprint reruns dependent work; matching completed stages are
-skipped. Missing or partially written outputs fail closed, and the lock blocks
-concurrent execution.
+changed declared input or command fingerprint reruns that stage; matching
+completed stages are skipped when declared file outputs exist. State is
+written through a temporary file and atomic replace, and the execute-mode
+lock blocks concurrent runs. Resume covers only the orchestrator's declared
+stages; it does not resume evaluation, recompilation, or dashboard serving.
 
 ## Phase 7: Reproducibility & Completion Review
 

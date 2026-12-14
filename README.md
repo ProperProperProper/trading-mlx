@@ -122,10 +122,10 @@ python3 scripts/orchestrate_pipeline.py \
   --train --execute --watch --interval 300
 ```
 
-The runner fingerprints inputs, uses an exclusive lock, retries failures,
-records stage state atomically, and skips unchanged completed stages. The
-dashboard refreshes its read-only view every five seconds; it does not start
-the orchestrator.
+The runner fingerprints declared stage inputs, uses an exclusive lock during
+execution, retries failures, records stage state with an atomic replace, and
+skips unchanged completed stages. The dashboard refreshes its read-only view
+every five seconds; it does not start the orchestrator.
 
 The stage tree is:
 
@@ -138,27 +138,37 @@ approved immutable bars.sqlite3 snapshot
    ├─ export per-decision strategy labels
    ├─ join labels + latents and validate dataset
    ├─ optional LM training (--execute only)
-   ├─ generated-output evaluation and baseline/refined/model replay
-   ├─ optional local adapter recompilation (--execute only)
-   └─ publish local read-only artifacts for dashboard inspection
+   ├─ optional LM training (--execute only)
+   └─ hand off to separate evaluation/recompilation/dashboard commands
 ```
+
+The implemented orchestrator stops after dataset validation, or after the
+optional LM training stage. Generated-output evaluation, local adapter
+recompilation, and dashboard serving are separate commands; they are not
+automatically launched by `orchestrate_pipeline.py`.
 
 Safety limits enforced by the orchestrator are:
 
 - read-only copied `bars.sqlite3` input only;
 - no `state.sqlite3`, paper state, live state, order state, credentials, or
   exchange connectivity;
-- completed-candle and point-in-time leakage gates;
-- chronological split and immutable test-set checks;
-- no training unless dataset/refinement/leakage validation passes;
+- path-level rejection of state/paper/live/order/execution/fallback inputs and
+  outputs;
+- delegation to the existing completed-candle, refinement, dataset, and
+  leakage validation scripts before the training stage;
 - `train_models.sh` requires explicit `--execute`;
-- `recompile_local_model.py` is dry-run unless explicit `--execute` is given;
-- dashboard access is localhost-only, read-only, and metadata/artifact based;
 - no paper trading, live trading, order submission, or deployment.
 
+The orchestrator itself does not validate a live SQLite connection, run the
+generated-output evaluator, run recompilation, or start the dashboard. Those
+remain separate gated steps with their own safety checks.
+
 Resume state is stored in `artifacts/orchestrator-state.json` by default. A
-changed input fingerprint causes the dependent stage to run again; a matching
-completed stage is skipped. The lock prevents concurrent runs.
+changed declared input or command fingerprint causes that stage to run again;
+a matching completed stage is skipped when its declared file outputs exist.
+State is written through a temporary file and atomic replace. The execution
+lock prevents concurrent execute-mode runs. Resume does not imply evaluation,
+recompilation, or deployment; those are separate manual stages.
 
 Generated datasets, Neural JEPA checkpoints, adapters, compiled model files, databases, and caches are ignored by Git and must be regenerated locally from an approved snapshot.
 
