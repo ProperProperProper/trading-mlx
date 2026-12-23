@@ -1,0 +1,30 @@
+# Local/runtime data and generated artifacts
+data/*.jsonl
+data/*.metadata.jsonl
+data/manifest.json
+artifacts/
+adapters-*/
+source-export/
+custom-*/
+fused-*/
+recompilation-manifest.json
+*.sqlite3
+*.db
+*.safetensors
+*.gguf
+
+# Local caches and secrets
+.pytest_cache/
+__pycache__/
+.venv/
+.env
+.env.*
+*.log
+*.pyc
+*.swp
+.coverage
+.mypy_cache/
+.ruff_cache/
+
+# macOS
+.DS_Store
