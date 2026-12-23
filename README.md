@@ -1,6 +1,6 @@
 # trading-mlx
 
-`trading-mlx` is an offline Apple-Silicon workspace for training, refining, evaluating, and recompiling local trading models. It turns the BYBIT BTC Unified Grid Trader's historical strategy behavior into JEPA-informed MLX model artifacts that can be retrained locally without placing trades.
+`trading-mlx` is an offline Apple-Silicon workspace for training, refining, evaluating, and recompiling local trading models. It turns Bybit BTC Strategy Lab (`bybit-btc-backtester` and `bybit-btc-paper-trader`) historical strategy behavior into JEPA-informed MLX model artifacts that can be retrained locally without placing trades.
 
 ## Purpose
 
@@ -69,10 +69,12 @@ Launch it from the repository root:
 ```sh
 python3 scripts/dashboard.py \
   --root . \
-  --bars-db /path/to/copied/bars.sqlite3
+  --bars-db /path/to/copied/bars.sqlite3 \
+  --host 127.0.0.1 \
+  --port 8765
 ```
 
-Open [http://127.0.0.1:8765](http://127.0.0.1:8765). The optional bars
+`--host` (default `127.0.0.1`, restricted to loopback `127.0.0.1`, `localhost`, or `::1`) and `--port` (default `8765`) configure the local bind address and port. Open [http://127.0.0.1:8765](http://127.0.0.1:8765). The optional bars
 snapshot is read-only and only aggregate bars/market-event metadata is exposed.
 The JSON endpoints are `/api/status`, `/api/artifacts`, and `/api/bars`.
 
@@ -129,7 +131,7 @@ To build persistent JEPA artifacts for the full interval matrix (this remains
 offline model training; it does not run paper/live trading):
 
 ```sh
-/Users/local.local/.local/share/uv/tools/mlx-lm/bin/python \
+$HOME/.local/share/uv/tools/mlx-lm/bin/python \
   scripts/run_jepa_interval_sweep.py \
   --bars-db artifacts/auto-snapshot/bars.sqlite3 \
   --output-root artifacts/jepa-intervals --steps 1000
@@ -224,14 +226,14 @@ Generated datasets, Neural JEPA checkpoints, adapters, compiled model files, dat
 - A copied offline `bars.sqlite3` snapshot
 - Matching copied offline report, labels, refinements, and JEPA latents
 
-The current launcher expects MLX-LM at `/Users/local.local/.local/bin/mlx_lm.lora` and managed Python at `/Users/local.local/.local/share/uv/tools/mlx-lm/bin/python`. Adjust these paths for another machine; never commit credentials.
+The current launcher expects MLX-LM at `$HOME/.local/bin/mlx_lm.lora` and managed Python at `$HOME/.local/share/uv/tools/mlx-lm/bin/python`. Adjust these paths for another machine; never commit credentials.
 
 ## Workflow
 
 ### 1. Train Neural JEPA
 
 ```sh
-/Users/local.local/.local/share/uv/tools/mlx-lm/bin/python \
+$HOME/.local/share/uv/tools/mlx-lm/bin/python \
   scripts/neural_jepa/pipeline.py \
   --bars-db /path/to/copied/bars.sqlite3 \
   --output-dir ./artifacts/neural-jepa \
@@ -312,13 +314,13 @@ write fused artifacts unless `--execute` is supplied.
 Review the exact actions first:
 
 ```sh
-/Users/local.local/.local/share/uv/tools/mlx-lm/bin/python \
+$HOME/.local/share/uv/tools/mlx-lm/bin/python \
   scripts/recompile_local_model.py \
   --model mlx-community/Qwen2.5-Coder-7B-Instruct-4bit \
   --adapter ./adapters-7b-trading \
   --output ./custom-7b-trading
 
-/Users/local.local/.local/share/uv/tools/mlx-lm/bin/python \
+$HOME/.local/share/uv/tools/mlx-lm/bin/python \
   scripts/recompile_local_model.py \
   --model mlx-community/Qwen2.5-Coder-0.5B-Instruct-4bit \
   --adapter ./adapters-0.5b-trading \
@@ -329,7 +331,7 @@ After the dataset, refinement, leakage, and adapter gates are approved, opt
 in explicitly:
 
 ```sh
-/Users/local.local/.local/share/uv/tools/mlx-lm/bin/python \
+$HOME/.local/share/uv/tools/mlx-lm/bin/python \
   scripts/recompile_local_model.py \
   --model mlx-community/Qwen2.5-Coder-7B-Instruct-4bit \
   --adapter ./adapters-7b-trading \
@@ -352,7 +354,7 @@ do not replace it with a new shell wrapper or Bash implementation.
 Verified against MLX `0.32.5` and MLX-LM `0.32.2` using the managed executables:
 
 ```sh
-MLX_BIN=/Users/local.local/.local/bin
+MLX_BIN="$HOME/.local/bin"
 ```
 
 After LoRA training has completed and the adapter directory contains its weights/config, fuse the adapter into the matching base Qwen model:
@@ -426,3 +428,11 @@ bash -n scripts/*.sh
 ```
 
 The Neural JEPA test is skipped when the active interpreter lacks MLX; run MLX-specific checks with the managed MLX interpreter. See [PLAN.md](PLAN.md) for complete phases, artifact contracts, leakage gates, and criteria.
+
+## Ecosystem
+
+- [Hub (`bybit-btc-strategy-lab`)](https://github.com/ProperProperProper/bybit-btc-strategy-lab)
+- [Website](https://properproperproper.github.io/bybit-btc-strategy-lab/)
+- [Technical Thesis PDF](https://properproperproper.github.io/bybit-btc-strategy-lab/thesis_paper.pdf)
+- [Backtester (`bybit-btc-backtester`)](https://github.com/ProperProperProper/bybit-btc-backtester)
+- [Paper & Live Trader (`bybit-btc-paper-trader`)](https://github.com/ProperProperProper/bybit-btc-paper-trader)
